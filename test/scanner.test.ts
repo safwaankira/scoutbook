@@ -61,3 +61,19 @@ describe("paid inference routing", () => {
     expect(v.inference?.note).toContain("daily cap");
   });
 });
+
+import { decide as decideV } from "../src/scanner/verdict.js";
+import { isCrypto } from "../src/scanner/sources.js";
+describe("grounding and scope", () => {
+  it("a pass with no quote counts as unknown", () => {
+    const v = decideV({ checks: [{ rule: "open", pass: true, evidence: "" }, { rule: "eligible", pass: false, evidence: "" }] }, "some contest text that says nothing");
+    expect(v.checks.find((c) => c.rule === "open")?.pass).toBeNull();
+    expect(v.call).toBe("MAYBE");
+  });
+  it("keeps crypto contests and drops the rest", () => {
+    const base = { id: "x", source: "devpost" as const, url: "u", prizeUsd: 1, deadline: null, participants: 1, summary: "" };
+    expect(isCrypto({ ...base, title: "Agentic Markets", tags: ["Blockchain"] })).toBe(true);
+    expect(isCrypto({ ...base, title: "Women's Health Research", tags: ["Health"] })).toBe(false);
+    expect(isCrypto({ ...base, title: "AWS MSP AI Hackathon", tags: ["Machine Learning/AI"] })).toBe(false);
+  });
+});

@@ -12,5 +12,6 @@
   "tx:register treasury.scoutbook.eth": "0x289be1980c0db3663b98017b27823bbeb1450d47bf7a2e661f07f9af9e8f6a08",
   "tx:records (12)": "0x15dc728c421849f511e2361f92e0ad3a5c09e4d4c06d4a526490e0eb355a513c",
   "name": "scoutbook.eth",
-  "owner": "0x10ED9D58cbAA65eF235Af3bC25200a6D93fCe614"
+  "owner": "0x10ED9D58cbAA65eF235Af3bC25200a6D93fCe614",
+  "tx:setSubregistry scoutbook.eth": "0x425c4606bd46f556dfff57843f132cf6ac3cea4efb2c5477febfafdf385c6fa0"
 }

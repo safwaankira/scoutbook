@@ -1,7 +1,7 @@
 import type { Client } from "@hashgraph/sdk";
 import type { Config } from "./config.js";
 import { balances, feesPaid, hbarUsd } from "./hedera.js";
-import { countKind, totals, type DB } from "./ledger/index.js";
+import { countKind, syncFromTopic, totals, usdcSpent, type DB } from "./ledger/index.js";
 import type { BooksState } from "./policy/books.js";
 
 const TINY = 1e8;
@@ -22,7 +22,8 @@ export function booksFromLedger(
     usdcBalance: live.usdc,
     hbarUsd: live.hbarUsd,
     revenue24hHbar: Number(d24.earnedTinybar) / TINY,
-    cost24hHbar: Number(d24.spentTinybar) / TINY,
+    // USDC inputs (micro-USDC) count as costs too, converted at the current price
+    cost24hHbar: Number(d24.spentTinybar) / TINY + (live.hbarUsd > 0 ? Number(usdcSpent(db, iso(86_400_000, now))) / 1e6 / live.hbarUsd : 0),
     requests24h: d24.earnCount + countKind(db, "decision", iso(86_400_000, now), "free %"),
     spentTodayHbar: Number(today.spentTinybar) / TINY,
     totalSpentHbar: Number(all.spentTinybar) / TINY,
@@ -31,8 +32,13 @@ export function booksFromLedger(
   };
 }
 
-/** Live books: balances from the network, everything else from the ledger. */
+let lastSync = 0;
+
+/** Live books: balances from the network, everything else from the ledger (synced from the HCS topic first). */
 export async function liveBooks(c: Config, client: Client, db: DB): Promise<BooksState> {
+  if (c.HCS_LEDGER_TOPIC_ID && Date.now() - lastSync > 60_000) {
+    await syncFromTopic(db, c.HEDERA_NETWORK, c.HCS_LEDGER_TOPIC_ID).then(() => { lastSync = Date.now(); }).catch((e) => console.error(`ledger sync failed: ${(e as Error).message}`));
+  }
   const [b, px, fees] = await Promise.all([
     balances(client, c.HEDERA_ACCOUNT_ID!, c.HEDERA_NETWORK),
     hbarUsd(c.HEDERA_NETWORK),

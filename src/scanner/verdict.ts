@@ -16,12 +16,12 @@ export type ChatMessage = { role: "system" | "user"; content: string };
 /** A paid chat call bought from another agent. Returns null when it could not be bought (books said no, seller down). */
 export type PaidChat = (messages: ChatMessage[]) => Promise<{ content: string; model: string; paid: number; asset: string; txId: string | null } | { failed: string }>;
 
-const SYSTEM = `You judge whether a solo builder from India should enter a contest or bounty.
+const SYSTEM = `You judge whether an individual builder (working solo, from any country) should enter a contest or bounty.
 Return JSON only: {"checks":[{"rule":"open|real_prize|eligible|fair_judging|not_crowded|worth_hours","pass":true|false|null,"evidence":"<exact short quote from the text, or empty>"}]}
 One check per rule, all six rules. pass=null when the text does not say. Evidence must be copied from the text, max 160 chars.
 Rules: open = still accepting entries; real_prize = a concrete prize amount or reward is stated; eligible = open to individuals worldwide (no US-only/KYC-blocked/team-only); fair_judging = criteria or judges named; not_crowded = small field or many prizes; worth_hours = reward is plausible for under 3 days of work.`;
 
-/** Code decides: any explicit fail on open/eligible/real_prize → SKIP; ≥4 passes → ENTER; else MAYBE. Evidence not found in the text is discarded. */
+/** Code decides: any explicit fail on open/eligible/real_prize → SKIP; ≥4 passes → ENTER; else MAYBE. A pass or fail needs a quote found in the text; anything else becomes unknown. */
 export function decide(raw: unknown, text: string): Omit<Verdict, "model"> {
   const lower = text.toLowerCase();
   const got = new Map<Rule, Check>();
@@ -30,7 +30,7 @@ export function decide(raw: unknown, text: string): Omit<Verdict, "model"> {
     if (!c || !RULES.includes(c.rule as Rule)) continue;
     let evidence = String(c.evidence ?? "").slice(0, 160);
     let pass = typeof c.pass === "boolean" ? c.pass : null;
-    if (evidence && !lower.includes(evidence.toLowerCase().slice(0, 40))) { evidence = ""; pass = null; } // ungrounded
+    if (!evidence || !lower.includes(evidence.toLowerCase().slice(0, 40))) { evidence = ""; pass = null; } // no quote, or a quote not in the page: no call
     got.set(c.rule as Rule, { rule: c.rule as Rule, pass, evidence });
   }
   const checks = RULES.map((r) => got.get(r) ?? { rule: r, pass: null, evidence: "" });

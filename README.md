@@ -32,11 +32,13 @@ Numbers on the live page are read from the network, not typed in. Payments from 
 |---|---|
 | `scoutbook.eth` registered on the ENSv2 ETH Registrar (commit/reveal) | [tx](https://sepolia.etherscan.io/tx/0x69bc9cb661a3b33efd3ec4b7c8579df68a4c56c4738e02876c91bb2346f2e04e) |
 | The agent's own Permissioned Resolver, deployed through the Verifiable Factory | [0x013C…6aaD](https://sepolia.etherscan.io/address/0x013C8bB683A4a9A64086aa60763564397Eb26aaD) |
-| UserRegistry for subnames, attached with `setSubregistry` | [0x4f41…Cc91](https://sepolia.etherscan.io/address/0x4f41D5bc8aE8f67Ccd391B35FE29995DE91fCc91) |
+| UserRegistry for subnames, attached with `setSubregistry` | [0x4f41…Cc91](https://sepolia.etherscan.io/address/0x4f41D5bc8aE8f67Ccd391B35FE29995DE91fCc91), [setSubregistry tx](https://sepolia.etherscan.io/tx/0x425c4606bd46f556dfff57843f132cf6ac3cea4efb2c5477febfafdf385c6fa0) |
 | `feed.` / `verdict.` / `treasury.scoutbook.eth` | [feed](https://sepolia.etherscan.io/tx/0x623439b9ce16674df5014a87ad01338b17e7eda91fd7ba395dd3ad721d81f1c3), [verdict](https://sepolia.etherscan.io/tx/0x0e69cf365dbdd33342fe4d42ffe9f8d229f54f6c8e6145d49b76e3a8a985664f), [treasury](https://sepolia.etherscan.io/tx/0x289be1980c0db3663b98017b27823bbeb1450d47bf7a2e661f07f9af9e8f6a08) |
 | ENSIP-26 records (`agent-context`, `agent-endpoint[web]`, `agent-endpoint[a2a]`) + ETH address, one multicall | [tx](https://sepolia.etherscan.io/tx/0x15dc728c421849f511e2361f92e0ad3a5c09e4d4c06d4a526490e0eb355a513c) |
 
-Every address and tx is also in [.ens-v2.json](.ens-v2.json). The setup script reads every record back through the ENSv2 Universal Resolver, the way another agent finds Scoutbook.
+Every address and tx is also in [.ens-v2.json](.ens-v2.json).
+
+**ENS at runtime, not just setup.** The live app resolves its own name through the ENSv2 Universal Resolver ([src/ens.ts](src/ens.ts)): [/api/ens](https://scoutbook-agent.fly.dev/api/ens) returns the name and subnames with their ENSIP-26 records, the dashboard shows them under "Find me on ENS", and a health check fails if `verdict.scoutbook.eth` stops pointing at this server's paid route. [scripts/find-via-ens.ts](scripts/find-via-ens.ts) is what a buyer agent does: resolve `verdict.scoutbook.eth`, call the endpoint it finds, and read the x402 price quote.
 
 ## How it decides
 
@@ -44,21 +46,22 @@ The model reads; code decides.
 
 | Decision | Model's part | Code's part (file) |
 |---|---|---|
-| Enter or skip a contest | Quotes evidence from the page for six rules | Drops any quote not found in the page; any grounded fail on open, eligible or prize means SKIP; four passes means ENTER ([src/scanner/verdict.ts](src/scanner/verdict.ts)) |
-| Ranking the feed | None | Prize, time left, prize per entrant ([src/scanner/rank.ts](src/scanner/rank.ts)) |
+| Enter or skip a contest | Quotes evidence from the page for six rules | A pass or fail needs a quote found in the page, otherwise it becomes unknown; any grounded fail on open, eligible or prize means SKIP; four passes means ENTER ([src/scanner/verdict.ts](src/scanner/verdict.ts)) |
+| Ranking the feed | None | Crypto contests only (chain or crypto topic in the title, themes or summary, [src/scanner/sources.ts](src/scanner/sources.ts) `isCrypto`), then prize, time left, prize per entrant ([src/scanner/rank.ts](src/scanner/rank.ts)) |
 | Prices | None | Base 0.05 / 0.02 HBAR, ×1.5 when busy, ×1.25 when runway is short, never below 1.2× cost per request, capped at 1 HBAR ([src/policy/books.ts](src/policy/books.ts)) |
 | Buying inputs | None | HBAR: daily cap 2 HBAR (0.5 when frugal, 0 in shutdown), total cap 20 HBAR. USDC: 0.05 USDC a day and never more than the balance. Per-seller price cap enforced in the x402 client; the next seller is hired when one fails ([src/buyer/index.ts](src/buyer/index.ts)) |
 | Inference for paid verdicts | Answers the verdict prompt | Bought per call from Rhizo over x402 (max 0.25 HBAR); if the books refuse or Rhizo is down, DeepSeek is called directly and the verdict says so ([src/buyer/inference.ts](src/buyer/inference.ts)) |
 | Treasury | Proposes HOLD or an HBAR→USDC amount, citing the code-computed facts | Buys a price from Vouch first and holds if it disagrees with SaucerSwap by more than 3%; max 5 HBAR and 25% of balance per swap, 2 swaps a day, slippage ≤1%, only toward a 3-day USDC runway; every proposal, approved or rejected, is logged with the real balances ([src/policy/books.ts](src/policy/books.ts), [src/treasury/index.ts](src/treasury/index.ts), [src/loop.ts](src/loop.ts)) |
 | Shutdown | None | Below $0.50 total or at the 20 HBAR lifetime cap, all spending stops; selling continues |
 
-Every rule has a test in [test/policy.test.ts](test/policy.test.ts) (60 tests, `npm test`).
+Every rule has a test in [test/](test/) (62 tests, `npm test`).
 
 ## Economic model
 
 - **Revenue:** `GET /api/feed` and `POST /api/verdict`, paid per call in HBAR over x402 (`exact` scheme on Hedera, settled through the Blocky402 facilitator). Price today: 1 HBAR per call. The paid routes are wired in [src/app.ts](src/app.ts).
 - **Unit cost of a paid verdict:** ~0.12 HBAR of inference bought from Rhizo plus HCS fees, so each paid verdict clears about 0.85 HBAR.
-- **Other costs on Hedera:** HCS ledger writes, a 0.005 USDC price check per treasury decision, swap fees. Network fees are read back from the mirror node and counted as costs.
+- **Other costs on Hedera:** HCS ledger writes, a 0.005 USDC price check per treasury decision, swap fees. Network fees and paid node queries are read back from the mirror node and counted as running costs; one-time setup (account, topic, USDC association) is not. SaucerSwap quotes are read through the mirror node's free `contracts/call`: the first swap used paid consensus-node queries (~0.45 HBAR each, more than the swap's slippage protection was worth), which is why that day's costs are high.
+- **One set of books:** every process pulls the HCS topic into its local database before deciding ([src/ledger/sync.ts](src/ledger/sync.ts)), so daily caps and swap counts include everything the agent did, wherever it ran. Health checks are remembered across restarts, so a redeploy no longer repeats them on the ledger.
 - **Off-chain cost (not on HashScan):** the free tier and the treasury model call the DeepSeek API directly, paid by card. Listed here so the books are honest.
 - **Treasury:** a USDC runway equal to 3 days of costs, topped up on SaucerSwap V1 when short.
 
@@ -87,6 +90,10 @@ npm run account:check && npm run topic:create && npm start   # http://localhost:
 ```
 
 Mainnet: set `HEDERA_NETWORK=mainnet`, fund the account, run `npm run tokens:associate` once for USDC. One paid verdict end to end: `npm run verdict:paid -- <contest url>`. One treasury decision: `npm run treasury:tick`. ENS: fund the agent's address with a little Sepolia ETH and run `npm run ens:setup`.
+
+## How it was built
+
+Planned in a Claude chat and built with Claude (AI-assisted, disclosed). The planning notes (spec, rubric, worker briefs) are kept as written during the build in [docs/build-process/](docs/build-process/); they are a record of the plan, not a checklist of the final state.
 
 ## Built on (credits)
 

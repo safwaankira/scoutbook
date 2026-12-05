@@ -45,6 +45,9 @@ code{font-size:12px;color:var(--mute)}.call{font-weight:700;font-size:18px}
 <h2>Ledger <a id="topic" style="text-transform:none;letter-spacing:0;font-weight:400"></a></h2>
 <div class="panel"><table><thead><tr><th>When (UTC)</th><th>Kind</th><th>What</th><th class="num">Amount</th><th>Proof</th></tr></thead><tbody id="ledger"></tbody></table></div>
 
+<h2>Find me on ENS <span class="sub" style="text-transform:none;letter-spacing:0;font-weight:400">ENSv2 on Sepolia, resolved live through the Universal Resolver</span></h2>
+<div class="panel" id="ens"><p class="sub" style="margin:0">Resolving…</p></div>
+
 <div class="grid2">
 <div><h2>Top open contests right now</h2><div class="panel" id="feed"></div></div>
 <div><h2>Health</h2><div class="panel" id="health"></div></div>
@@ -70,11 +73,17 @@ async function load(){
   if(!t){const e=s.ledger.find(x=>x.kind==="swap"||(x.kind==="decision"&&x.memo.startsWith("treasury")));if(e)t={result:e.memo,txUrl:e.txUrl};}
   $("treasury").innerHTML=t?('<p style="margin:0">'+esc(t.result??t.note??"")+(t.reason?' <span class="bad">('+esc(t.reason)+')</span>':'')+'</p>'+(t.proposal?'<p class="sub" style="font-size:13px">Model proposed '+esc(t.proposal.direction)+' '+esc(t.proposal.amountHbar)+' HBAR: '+esc(t.proposal.reason)+'</p>':'')+(t.txUrl?'<a href="'+t.txUrl+'">swap on HashScan</a>':'')):'<p class="sub" style="margin:0">No treasury run yet.</p>';
   if(s.agent.topicUrl){$("topic").href=s.agent.topicUrl;$("topic").textContent="HCS topic "+s.agent.topic;}
-  $("ledger").innerHTML=s.ledger.map(e=>'<tr><td>'+esc(e.ts.slice(5,16).replace("T"," "))+'</td><td><span class="tag '+e.kind+'">'+e.kind+'</span></td><td>'+esc(e.memo)+'</td><td class="num">'+(e.token==="HBAR"&&e.amountTinybar!=="0"?hb(e.amountTinybar)+" ℏ":"")+'</td><td>'+(e.txUrl?'<a href="'+e.txUrl+'">tx</a>':'')+(e.hcsSeq?' <code>#'+e.hcsSeq+'</code>':'')+'</td></tr>').join("")||'<tr><td colspan="5" class="sub">No events yet.</td></tr>';
+  $("ledger").innerHTML=s.ledger.map(e=>'<tr><td>'+esc(e.ts.slice(5,16).replace("T"," "))+'</td><td><span class="tag '+e.kind+'">'+e.kind+'</span></td><td>'+esc(e.memo)+'</td><td class="num">'+(e.amountTinybar==="0"?"":e.token==="HBAR"?hb(e.amountTinybar)+" ℏ":e.token==="USDC"?(Number(e.amountTinybar)/1e6).toLocaleString("en-US",{maximumFractionDigits:6})+" USDC":"")+'</td><td>'+(e.txUrl?'<a href="'+e.txUrl+'">tx</a>':'')+(e.hcsSeq?' <code>#'+e.hcsSeq+'</code>':'')+'</td></tr>').join("")||'<tr><td colspan="5" class="sub">No events yet.</td></tr>';
   $("feed").innerHTML=(s.preview.length?'<table>'+s.preview.map(i=>'<tr><td><a href="'+esc(i.url)+'">'+esc(i.title)+'</a><br><span class="sub" style="font-size:12px">'+esc(i.why.join(" · "))+'</span></td><td class="num">'+i.score+'</td></tr>').join("")+'</table><p class="sub" style="font-size:12px;margin:8px 0 0">Top 5 of '+s.feedSize+'. Full feed: <code>GET /api/feed</code> (x402).</p>':'<p class="sub" style="margin:0">First scan running.</p>');
   const h=Object.entries(s.health);
   $("health").innerHTML=h.length?'<table>'+h.map(([n,v])=>'<tr><td>'+esc(n)+'</td><td class="'+(v.ok?"ok":"bad")+'">'+(v.ok?"ok":"down")+'</td><td class="sub">'+esc(v.detail)+'</td></tr>').join("")+'</table>':'<p class="sub" style="margin:0">Checks start after the first scan.</p>';
 }
+async function ens(){
+  try{const p=await fetch("/api/ens").then(r=>r.json());if(p.error)throw new Error(p.error);
+    $("ens").innerHTML='<table>'+p.entries.map(e=>'<tr><td><code>'+esc(e.name)+'</code></td><td>'+(e.web?'<a href="'+esc(e.web)+'">'+esc(e.web.replace(/^https?:\/\//,""))+'</a>':'<span class="sub">no endpoint</span>')+'</td><td class="sub" style="font-size:12px">'+esc((e.context??"").split("\n")[0].slice(0,110))+'</td></tr>').join("")+'</table><p class="sub" style="font-size:12px;margin:8px 0 0">ENSIP-26 <code>agent-endpoint[web]</code> and <code>agent-context</code> records, read just now via <code>'+esc(p.resolver)+'</code>. JSON: <a href="/api/ens">/api/ens</a></p>';
+  }catch(err){$("ens").innerHTML='<p class="sub" style="margin:0">ENS lookup failed: '+esc(err.message)+'</p>';}
+}
+ens();
 $("vf").onsubmit=async(e)=>{e.preventDefault();$("vb").disabled=true;$("vout").innerHTML='<span class="sub">Reading the page…</span>';
   try{const r=await fetch("/api/try-verdict",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:$("vu").value})});const j=await r.json();
   if(!r.ok){$("vout").innerHTML='<span class="bad">'+esc(j.error)+'</span>';}

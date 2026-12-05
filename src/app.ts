@@ -11,6 +11,7 @@ import { explain, mode, prices, type BooksState } from "./policy/books.js";
 import { readPage, verdict, type PaidChat } from "./scanner/verdict.js";
 import type { Ranked } from "./scanner/rank.js";
 import { dashboardHtml } from "./web/dashboard.js";
+import { ensProfile } from "./ens.js";
 
 export interface AppDeps {
   c: Config;
@@ -98,6 +99,12 @@ export function buildApp(d: AppDeps) {
     });
   });
 
+  // How other agents find Scoutbook: ENSv2 records resolved live through the Universal Resolver.
+  app.get("/api/ens", async (ctx) => {
+    try { return ctx.json(await ensProfile(c)); }
+    catch (e) { return ctx.json({ error: (e as Error).message }, 502); }
+  });
+
   app.get("/api/feed", (ctx) => {
     const f = d.feed();
     return ctx.json({ at: f.at, count: f.items.length, errors: f.errors, items: f.items });
@@ -153,7 +160,7 @@ export function buildApp(d: AppDeps) {
     });
   });
 
-  app.get("/llms.txt", (ctx) => ctx.text(`# Scoutbook\n\n> An agent that hunts bounties for other agents, and pays its own way.\n\n- GET ${c.PUBLIC_URL}/api/feed — ranked open contests (x402, HBAR on ${caip2(c)})\n- POST ${c.PUBLIC_URL}/api/verdict {"url": "..."} — enter/skip with quoted evidence (x402)\n- GET ${c.PUBLIC_URL}/api/state — free: books, prices, ledger, health\n- ENS: ${c.ENS_NAME}\n`));
+  app.get("/llms.txt", (ctx) => ctx.text(`# Scoutbook\n\n> An agent that hunts bounties for other agents, and pays its own way.\n\n- GET ${c.PUBLIC_URL}/api/feed — ranked open contests (x402, HBAR on ${caip2(c)})\n- POST ${c.PUBLIC_URL}/api/verdict {"url": "..."} — enter/skip with quoted evidence (x402)\n- GET ${c.PUBLIC_URL}/api/state — free: books, prices, ledger, health\n- ENS: ${c.ENS_NAME} (ENSv2, Sepolia) with feed., verdict. and treasury. subnames; ENSIP-26 agent-endpoint[web] records point here. Live lookup: GET ${c.PUBLIC_URL}/api/ens\n`));
 
   return app;
 }

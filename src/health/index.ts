@@ -1,6 +1,7 @@
 // Self-checks run on a timer. A check that flips state is written to the ledger, so outages are public.
 import { facilitatorUrl, mirrorBase, type Config } from "../config.js";
 import { record, type DB, type TopicWriter } from "../ledger/index.js";
+import { ensMatchesServer } from "../ens.js";
 
 export type CheckResult = { ok: boolean; detail: string; at: string };
 export type Checks = Record<string, CheckResult>;
@@ -32,6 +33,7 @@ export function probes(c: Config, extra: { feedAt: () => string | null; f?: type
       return `feed ${Math.round(ageMin)} min old`;
     },
   };
+  if (c.ENS_NAME && c.SEPOLIA_RPC_URL && c.PUBLIC_URL.startsWith("https://")) p.ens = () => ensMatchesServer(c);
   if (c.DEEPSEEK_API_KEY) {
     p.model = async () => { await get("https://api.deepseek.com/models", { headers: { authorization: `Bearer ${c.DEEPSEEK_API_KEY}` } }); return "model API answers"; };
   }

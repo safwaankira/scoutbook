@@ -93,7 +93,13 @@ export async function topicMessages(net: "testnet" | "mainnet", topicId: string,
   return out;
 }
 
-/** Network fees the account paid in the last `hours` (HBAR), from the Mirror Node. */
+/** One-time setup transactions: real costs, but not running costs, so they don't set prices or runway. */
+export const SETUP_TX_TYPES = new Set(["TOKENASSOCIATE", "CONSENSUSCREATETOPIC", "CRYPTOCREATEACCOUNT", "CRYPTOUPDATEACCOUNT"]);
+/** Hedera consensus nodes are accounts 0.0.3–0.0.99; transfers to them are query payments. */
+const isNode = (id: string) => { const n = Number(id.split(".")[2]); return n >= 3 && n < 100; };
+
+/** Running network costs in the last `hours` (HBAR), from the Mirror Node: fees on the agent's own
+ *  transactions (setup excluded) plus payments to nodes for paid queries. */
 export async function feesPaid(net: "testnet" | "mainnet", account: string, hours = 24, f: typeof fetch = fetch): Promise<number> {
   const since = (Date.now() / 1000 - hours * 3600).toFixed(0);
   let url: string | null = `${mirrorBase(net)}/api/v1/transactions?account.id=${account}&timestamp=gt:${since}&limit=100&order=desc`;
@@ -101,8 +107,13 @@ export async function feesPaid(net: "testnet" | "mainnet", account: string, hour
   for (let page = 0; url && page < 5; page++) {
     const r = await f(url);
     if (!r.ok) break;
-    const j = (await r.json()) as { transactions: { transaction_id: string; charged_tx_fee: number }[]; links: { next: string | null } };
-    for (const t of j.transactions) if (t.transaction_id.startsWith(`${account}-`)) tinybar += t.charged_tx_fee;
+    const j = (await r.json()) as { transactions: { transaction_id: string; charged_tx_fee: number; name: string; transfers: { account: string; amount: number }[] }[]; links: { next: string | null } };
+    for (const t of j.transactions) {
+      if (!t.transaction_id.startsWith(`${account}-`)) continue;
+      if (SETUP_TX_TYPES.has(t.name)) continue;
+      tinybar += t.charged_tx_fee;
+      if (t.name === "CRYPTOTRANSFER") for (const x of t.transfers) if (isNode(x.account) && x.amount > 0) tinybar += x.amount;
+    }
     url = j.links.next ? `${mirrorBase(net)}${j.links.next}` : null;
   }
   return tinybar / 1e8;

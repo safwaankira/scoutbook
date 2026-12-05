@@ -14,6 +14,11 @@ export interface Contest {
 
 export type SourceResult = { items: Contest[]; error?: string };
 
+const CRYPTO = /\b(blockchain|web3|crypto|cryptocurrency|ethereum|eth|evm|solana|bitcoin|btc|defi|nft|dao|onchain|on-chain|smart contracts?|hedera|polygon|starknet|sui|aptos|near protocol|avalanche|arbitrum|optimism|zk|zero[- ]knowledge|layer ?2|l2|stablecoins?|wallets?|x402|ens|celo|monad|cosmos|polkadot|cardano|tezos|algorand|stellar)\b/i;
+
+/** Scoutbook only ranks crypto contests: theme, title or summary must name a chain or crypto topic. */
+export const isCrypto = (c: Contest) => CRYPTO.test([c.title, c.tags.join(" "), c.summary].join(" "));
+
 const money = (s: string): number | null => {
   const m = s.replace(/<[^>]+>/g, "").match(/\$\s?([\d,]+(?:\.\d+)?)\s*(k|K)?/);
   if (!m) return null;

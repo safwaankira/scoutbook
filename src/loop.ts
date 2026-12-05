@@ -4,7 +4,7 @@ import { hashscan, type Config } from "./config.js";
 import { agentKey } from "./hedera.js";
 import { kvGet, kvSet, record, type DB, type TopicWriter } from "./ledger/index.js";
 import { liveBooks } from "./state.js";
-import { devpost, githubBounties } from "./scanner/sources.js";
+import { devpost, githubBounties, isCrypto } from "./scanner/sources.js";
 import { rank, type Ranked } from "./scanner/rank.js";
 import { probes, runChecks, type Checks } from "./health/index.js";
 import { extractPrice, factLine, modelProposal, quote, swapHbarToUsdc } from "./treasury/index.js";
@@ -17,13 +17,14 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
   const deps = { db, topic };
   const books = () => liveBooks(c, client, db);
   let feed: Feed = JSON.parse(kvGet(db, "feed") ?? '{"items":[],"at":null,"errors":[]}');
-  let health: Checks = {};
+  // remembered across restarts, so a redeploy does not re-announce every check on the public ledger
+  let health: Checks = JSON.parse(kvGet(db, "health") ?? "{}");
   let lastTreasury: unknown = JSON.parse(kvGet(db, "treasury") ?? "null");
 
   async function scan() {
     const [a, b] = await Promise.all([devpost(), githubBounties(c.GITHUB_TOKEN)]);
     const errors = [a.error, b.error].filter(Boolean) as string[];
-    const items = rank([...a.items, ...b.items]);
+    const items = rank([...a.items, ...b.items].filter(isCrypto));
     feed = items.length ? { items, at: new Date().toISOString(), errors } : { ...feed, errors };
     kvSet(db, "feed", JSON.stringify(feed));
     console.log(`scan: ${items.length} ranked, errors=${errors.join(",") || "none"}`);
@@ -35,7 +36,7 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
       return lastTreasury;
     }
     let s = await books();
-    const q = await quote(client, 1).catch(() => 0n);
+    const q = await quote(1).catch(() => 0n);
     const usdcPerHbar = Number(q) / 1e6;
     // Input the agent pays for: a verified HBAR/USD price from another agent, cross-checked against SaucerSwap.
     let oracle: number | null = null;
@@ -72,6 +73,7 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
 
   async function healthTick() {
     health = await runChecks(health, probes(c, { feedAt: () => feed.at }), deps);
+    kvSet(db, "health", JSON.stringify(health));
     return health;
   }
 

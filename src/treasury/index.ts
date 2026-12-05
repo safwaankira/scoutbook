@@ -1,9 +1,9 @@
 // Treasury: keep a USDC runway so the agent can keep paying its costs when HBAR moves.
 // The model proposes; policy/books.ts approves or rejects; only approved swaps execute on SaucerSwap V1.
-import { ContractCallQuery, ContractExecuteTransaction, ContractId, Hbar, HbarUnit, type Client } from "@hashgraph/sdk";
+import { ContractExecuteTransaction, ContractId, Hbar, HbarUnit, type Client } from "@hashgraph/sdk";
 import { decodeAbiParameters, encodeFunctionData, parseAbi } from "viem";
 import { approveSwap, explain, usdcTarget, MAX_SWAP_HBAR, type BooksState, type SwapProposal } from "../policy/books.js";
-import { USDC } from "../config.js";
+import { mirrorBase, USDC } from "../config.js";
 
 export const SAUCERSWAP_V1_ROUTER = { mainnet: "0.0.3045981" } as const;
 export const WHBAR = { mainnet: "0.0.1456986" } as const;
@@ -67,16 +67,19 @@ export async function modelProposal(s: BooksState, quoteUsdcPerHbar: number, opt
   }
 }
 
-/** Off-chain quote from the router: USDC (6dp) out for `hbar` in. */
-export async function quote(client: Client, hbar: number): Promise<bigint> {
+/** Router quote, USDC (6dp) out for `hbar` in. Read through the Mirror Node's free eth_call simulation:
+ *  a consensus-node ContractCallQuery costs ~0.45 HBAR per call, more than a small swap is worth. */
+export async function quote(hbar: number, f: typeof fetch = fetch): Promise<bigint> {
   const amountIn = BigInt(Math.round(hbar * 1e8));
   const data = encodeFunctionData({ abi, functionName: "getAmountsOut", args: [amountIn, [evm(WHBAR.mainnet), evm(USDC.mainnet)]] });
-  const res = await new ContractCallQuery()
-    .setContractId(ContractId.fromString(SAUCERSWAP_V1_ROUTER.mainnet))
-    .setGas(200_000)
-    .setFunctionParameters(Buffer.from(data.slice(2), "hex")) // full calldata: selector + ABI-encoded args
-    .execute(client);
-  const [amounts] = decodeAbiParameters([{ type: "uint256[]" }], `0x${Buffer.from(res.bytes).toString("hex")}`);
+  const r = await f(`${mirrorBase("mainnet")}/api/v1/contracts/call`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ to: evm(SAUCERSWAP_V1_ROUTER.mainnet), data, estimate: false, block: "latest" }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!r.ok) throw new Error(`quote ${r.status}`);
+  const { result } = (await r.json()) as { result: `0x${string}` };
+  const [amounts] = decodeAbiParameters([{ type: "uint256[]" }], result);
   return amounts[amounts.length - 1];
 }
 
@@ -85,7 +88,7 @@ export async function quote(client: Client, hbar: number): Promise<bigint> {
 export async function swapHbarToUsdc(client: Client, s: BooksState, p: SwapProposal, recipientEvm: `0x${string}`): Promise<{ txId: string; minOut: bigint }> {
   const d = approveSwap(s, p);
   if (!d.ok) throw new Error(`policy rejected: ${d.reason}`);
-  const out = await quote(client, p.amountHbar);
+  const out = await quote(p.amountHbar);
   const minOut = (out * BigInt(10_000 - p.slippageBps)) / 10_000n;
   const data = encodeFunctionData({
     abi, functionName: "swapExactETHForTokens",

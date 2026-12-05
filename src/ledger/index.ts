@@ -55,3 +55,4 @@ export async function record(ev: NewEvent, deps: { db: DB; topic?: TopicWriter; 
 }
 
 export * from "./db.js";
+export * from "./sync.js";
