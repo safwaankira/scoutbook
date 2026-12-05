@@ -1,7 +1,7 @@
 // Thin wrapper over the Hedera SDK: one client for the agent's own account.
 import {
   AccountId, Client, PrivateKey, TopicId, TopicMessageSubmitTransaction, TopicCreateTransaction,
-  TransferTransaction, Hbar, HbarUnit, TokenAssociateTransaction, TokenId, AccountBalanceQuery,
+  TransferTransaction, Hbar, HbarUnit, TokenAssociateTransaction, TokenId,
 } from "@hashgraph/sdk";
 import { USDC, mirrorBase, type Config } from "./config.js";
 import type { TopicWriter } from "./ledger/index.js";
@@ -56,10 +56,13 @@ export async function associateUsdc(client: Client, account: string, net: "testn
   return res.transactionId.toString();
 }
 
-export async function balances(client: Client, account: string, net: "testnet" | "mainnet"): Promise<{ hbar: number; usdc: number }> {
-  const b = await new AccountBalanceQuery().setAccountId(AccountId.fromString(account)).execute(client);
-  const usdcRaw = b.tokens?.get(TokenId.fromString(USDC[net]));
-  return { hbar: b.hbars.to(HbarUnit.Hbar).toNumber(), usdc: usdcRaw ? Number(usdcRaw.toString()) / 10 ** USDC.decimals : 0 };
+/** Balances from the Mirror Node (free, no gRPC). */
+export async function balances(_client: Client | null, account: string, net: "testnet" | "mainnet", f: typeof fetch = fetch): Promise<{ hbar: number; usdc: number }> {
+  const r = await f(`${mirrorBase(net)}/api/v1/accounts/${account}?limit=1&transactions=false`);
+  if (!r.ok) throw new Error(`mirror balance ${r.status}`);
+  const j = (await r.json()) as { balance: { balance: number; tokens: { token_id: string; balance: number }[] } };
+  const usdc = j.balance.tokens.find((t) => t.token_id === USDC[net]);
+  return { hbar: j.balance.balance / 1e8, usdc: usdc ? usdc.balance / 10 ** USDC.decimals : 0 };
 }
 
 /** Mirror Node: account id that owns an EVM alias (after the first HBAR transfer auto-creates it). */
