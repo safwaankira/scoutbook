@@ -38,3 +38,11 @@ describe("app", async () => {
     expect([402, 500]).toContain(r.status); // 500 only if the facilitator can't be reached from the test runner
   });
 });
+
+import { dashboardHtml } from "../src/web/dashboard.js";
+describe("dashboard", () => {
+  it("ships a script that parses", () => {
+    const js = dashboardHtml({ ENS_NAME: "scoutbook.eth" } as never).split("<script>")[1].split("</script>")[0];
+    expect(() => new Function(js)).not.toThrow();
+  });
+});

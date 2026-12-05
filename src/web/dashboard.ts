@@ -80,7 +80,7 @@ async function load(){
 }
 async function ens(){
   try{const p=await fetch("/api/ens").then(r=>r.json());if(p.error)throw new Error(p.error);
-    $("ens").innerHTML='<table>'+p.entries.map(e=>'<tr><td><code>'+esc(e.name)+'</code></td><td>'+(e.web?'<a href="'+esc(e.web)+'">'+esc(e.web.replace(/^https?:\/\//,""))+'</a>':'<span class="sub">no endpoint</span>')+'</td><td class="sub" style="font-size:12px">'+esc((e.context??"").split("\n")[0].slice(0,110))+'</td></tr>').join("")+'</table><p class="sub" style="font-size:12px;margin:8px 0 0">ENSIP-26 <code>agent-endpoint[web]</code> and <code>agent-context</code> records, read just now via <code>'+esc(p.resolver)+'</code>. JSON: <a href="/api/ens">/api/ens</a></p>';
+    $("ens").innerHTML='<table>'+p.entries.map(e=>'<tr><td><code>'+esc(e.name)+'</code></td><td>'+(e.web?'<a href="'+esc(e.web)+'">'+esc(e.web.replace("https://",""))+'</a>':'<span class="sub">no endpoint</span>')+'</td><td class="sub" style="font-size:12px">'+esc((e.context??"").split(String.fromCharCode(10))[0].slice(0,110))+'</td></tr>').join("")+'</table><p class="sub" style="font-size:12px;margin:8px 0 0">ENSIP-26 <code>agent-endpoint[web]</code> and <code>agent-context</code> records, read just now via <code>'+esc(p.resolver)+'</code>. JSON: <a href="/api/ens">/api/ens</a></p>';
   }catch(err){$("ens").innerHTML='<p class="sub" style="margin:0">ENS lookup failed: '+esc(err.message)+'</p>';}
 }
 ens();
