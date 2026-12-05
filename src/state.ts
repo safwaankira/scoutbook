@@ -1,7 +1,7 @@
 import type { Client } from "@hashgraph/sdk";
 import type { Config } from "./config.js";
 import { balances, feesPaid, hbarUsd } from "./hedera.js";
-import { countKind, syncFromTopic, totals, usdcSpent, type DB } from "./ledger/index.js";
+import { countKind, syncFromTopic, totals, usdcEarned, usdcSpent, type DB } from "./ledger/index.js";
 import type { BooksState } from "./policy/books.js";
 
 const TINY = 1e8;
@@ -15,16 +15,18 @@ export function booksFromLedger(
   now = new Date(),
 ): BooksState {
   const d24 = totals(db, iso(86_400_000, now));
+  const u24 = usdcEarned(db, iso(86_400_000, now));
   const today = totals(db, startOfUtcDay(now));
   const all = totals(db, "1970-01-01");
   return {
     hbarBalance: live.hbar,
     usdcBalance: live.usdc,
     hbarUsd: live.hbarUsd,
-    revenue24hHbar: Number(d24.earnedTinybar) / TINY,
+    // USDC sales count as revenue too, converted at the current price
+    revenue24hHbar: Number(d24.earnedTinybar) / TINY + (live.hbarUsd > 0 ? Number(u24.micro) / 1e6 / live.hbarUsd : 0),
     // USDC inputs (micro-USDC) count as costs too, converted at the current price
     cost24hHbar: Number(d24.spentTinybar) / TINY + (live.hbarUsd > 0 ? Number(usdcSpent(db, iso(86_400_000, now))) / 1e6 / live.hbarUsd : 0),
-    requests24h: d24.earnCount + countKind(db, "decision", iso(86_400_000, now), "free %"),
+    requests24h: d24.earnCount + u24.count + countKind(db, "decision", iso(86_400_000, now), "free %"),
     spentTodayHbar: Number(today.spentTinybar) / TINY,
     totalSpentHbar: Number(all.spentTinybar) / TINY,
     spendCapTotalHbar,

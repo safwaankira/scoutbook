@@ -37,4 +37,11 @@ describe("ledger", () => {
     const b = booksFromLedger(db, { hbar: 10, usdc: 1, hbarUsd: 0.2 }, 20);
     expect(b).toMatchObject({ revenue24hHbar: 0.1, cost24hHbar: 0.05, requests24h: 1, spentTodayHbar: 0.05, totalSpentHbar: 0.05, swapsToday: 1 });
   });
+  it("counts USDC sales as revenue at the current price", async () => {
+    const db = openDb(":memory:");
+    await record({ kind: "earn", memo: "x402 sale", amountTinybar: "10000", token: "USDC" }, { db }); // 0.01 USDC
+    const b = booksFromLedger(db, { hbar: 10, usdc: 1, hbarUsd: 0.05 }, 20);
+    expect(b.revenue24hHbar).toBeCloseTo(0.2);
+    expect(b.requests24h).toBe(1);
+  });
 });

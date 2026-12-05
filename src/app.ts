@@ -2,12 +2,14 @@
 import { Hono } from "hono";
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
 import { HTTPFacilitatorClient } from "@x402/core/server";
+import type { PaymentOption } from "@x402/core/http";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { HBAR_ASSET_ID } from "@x402/hedera";
-import { caip2, facilitatorUrl, hashscan, type Config } from "./config.js";
+import { caip2, facilitatorUrl, hashscan, USDC, type Config } from "./config.js";
+import { bazaar, FEED_DESCRIPTION, FEED_EXAMPLE, VERDICT_DESCRIPTION, VERDICT_EXAMPLE } from "./discovery.js";
 import { listEvents, record, type DB, type TopicWriter } from "./ledger/index.js";
 import { topicMessages } from "./hedera.js";
-import { explain, mode, prices, type BooksState } from "./policy/books.js";
+import { explain, mode, prices, type BooksState, type Prices } from "./policy/books.js";
 import { readPage, verdict, type PaidChat } from "./scanner/verdict.js";
 import type { Ranked } from "./scanner/rank.js";
 import { dashboardHtml } from "./web/dashboard.js";
@@ -47,18 +49,39 @@ export function buildApp(d: AppDeps) {
         : {}),
     });
     const server = new x402ResourceServer(facilitator).register(net, new ExactHederaScheme());
+    const usdcId = USDC[c.HEDERA_NETWORK];
     server.onAfterSettle(async (ctx) => {
       const r = ctx.result;
       if (!r.success) return;
-      const req = (ctx as unknown as { requirements?: { amount?: string } }).requirements;
-      await record({ kind: "earn", memo: "x402 sale", amountTinybar: r.amount ?? req?.amount ?? "0", token: "HBAR", counterparty: r.payer ?? null, txId: r.transaction }, { db: d.db, topic: d.topic });
+      const req = (ctx as unknown as { requirements?: { amount?: string; asset?: string } }).requirements;
+      const token = req?.asset === usdcId ? "USDC" : "HBAR"; // USDC amounts are stored in micro-USDC
+      await record({ kind: "earn", memo: "x402 sale", amountTinybar: r.amount ?? req?.amount ?? "0", token, counterparty: r.payer ?? null, txId: r.transaction }, { db: d.db, topic: d.topic });
     });
-    const price = (which: "verdictHbar" | "feedHbar") => async () => ({ asset: HBAR_ASSET_ID, amount: tiny(prices(await books())[which]) });
+    const micro = (n: number) => String(Math.round(n * 10 ** USDC.decimals));
+    const payTo = c.HEDERA_ACCOUNT_ID ?? "0.0.0";
+    // Each route takes HBAR or USDC; the buyer picks whichever it holds.
+    const options = (hbarKey: keyof Prices, usdcKey: keyof Prices): PaymentOption[] => [
+      { scheme: "exact", network: net as PaymentOption["network"], payTo, price: async () => ({ asset: HBAR_ASSET_ID, amount: tiny(prices(await books())[hbarKey]) }) },
+      { scheme: "exact", network: net as PaymentOption["network"], payTo, price: async () => ({ asset: usdcId, amount: micro(prices(await books())[usdcKey]) }) },
+    ];
+    // Unpaid callers get the price, what the call returns, and the free trial, not an empty body.
+    const unpaid = (kind: "feed" | "verdict") => async () => ({
+      contentType: "application/json",
+      body: {
+        service: "Scoutbook",
+        description: kind === "feed" ? FEED_DESCRIPTION : VERDICT_DESCRIPTION,
+        prices: await books().then(prices).catch(() => null),
+        pay: "x402 v2, exact scheme on " + net + ", HBAR or USDC, settled by " + facilitatorUrl(c),
+        freeTrial: kind === "verdict" ? { method: "POST", url: `${c.PUBLIC_URL}/api/try-verdict`, limit: "10 per hour, shared" } : { method: "GET", url: `${c.PUBLIC_URL}/api/state`, field: "preview" },
+        example: kind === "feed" ? FEED_EXAMPLE : VERDICT_EXAMPLE,
+        agentCard: `${c.PUBLIC_URL}/.well-known/agent-card.json`,
+      },
+    });
     app.use(
       paymentMiddleware(
         {
-          "GET /api/feed": { accepts: { scheme: "exact", network: net, payTo: c.HEDERA_ACCOUNT_ID ?? "0.0.0", price: price("feedHbar") }, description: "Ranked open crypto contests and bounties, refreshed hourly", mimeType: "application/json", serviceName: "Scoutbook" },
-          "POST /api/verdict": { accepts: { scheme: "exact", network: net, payTo: c.HEDERA_ACCOUNT_ID ?? "0.0.0", price: price("verdictHbar") }, description: "Enter-or-skip verdict on one contest, with quoted evidence", mimeType: "application/json", serviceName: "Scoutbook" },
+          "GET /api/feed": { accepts: options("feedHbar", "feedUsdc"), resource: `${c.PUBLIC_URL}/api/feed`, description: FEED_DESCRIPTION, mimeType: "application/json", serviceName: "Scoutbook", tags: ["hackathons", "bounties", "crypto", "contests"], extensions: bazaar("feed"), unpaidResponseBody: unpaid("feed") },
+          "POST /api/verdict": { accepts: options("verdictHbar", "verdictUsdc"), resource: `${c.PUBLIC_URL}/api/verdict`, description: VERDICT_DESCRIPTION, mimeType: "application/json", serviceName: "Scoutbook", tags: ["hackathons", "bounties", "due-diligence", "crypto"], extensions: bazaar("verdict"), unpaidResponseBody: unpaid("verdict") },
         },
         server,
       ),
@@ -145,22 +168,45 @@ export function buildApp(d: AppDeps) {
     return ctx.json({ ok, checks: h }, ok ? 200 : 503);
   });
 
-  app.get("/.well-known/agent-card.json", async (ctx) => {
+  const agentCard = async () => {
     const p = await books().then(prices).catch(() => null);
-    return ctx.json({
+    return {
       name: "Scoutbook", ens: c.ENS_NAME,
-      description: "Finds and ranks open crypto contests and bounties. Pays its own way on Hedera.",
+      description: "Finds and ranks open crypto hackathons, contests and bounties, and tells you whether one is worth entering. Pays its own way on Hedera.",
       url: c.PUBLIC_URL,
-      payments: { protocol: "x402", network: caip2(c), asset: "HBAR", payTo: c.HEDERA_ACCOUNT_ID ?? null },
+      payments: { protocol: "x402", version: 2, scheme: "exact", network: caip2(c), assets: [{ symbol: "HBAR", id: "0.0.0" }, { symbol: "USDC", id: USDC[c.HEDERA_NETWORK] }], payTo: c.HEDERA_ACCOUNT_ID ?? null, facilitator: facilitatorUrl(c) },
       skills: [
-        { id: "feed", method: "GET", path: "/api/feed", priceHbar: p?.feedHbar ?? null },
-        { id: "verdict", method: "POST", path: "/api/verdict", body: { url: "string" }, priceHbar: p?.verdictHbar ?? null },
+        { id: "feed", method: "GET", path: "/api/feed", description: FEED_DESCRIPTION, priceHbar: p?.feedHbar ?? null, priceUsdc: p?.feedUsdc ?? null, example: FEED_EXAMPLE },
+        { id: "verdict", method: "POST", path: "/api/verdict", body: { url: "string" }, description: VERDICT_DESCRIPTION, priceHbar: p?.verdictHbar ?? null, priceUsdc: p?.verdictUsdc ?? null, freeTrial: "/api/try-verdict", example: VERDICT_EXAMPLE },
       ],
       ledger: c.HCS_LEDGER_TOPIC_ID ? hashscan(c.HEDERA_NETWORK, "topic", c.HCS_LEDGER_TOPIC_ID) : null,
-    });
-  });
+    };
+  };
+  app.get("/.well-known/agent-card.json", async (ctx) => ctx.json(await agentCard()));
+  // older A2A clients look here
+  app.get("/.well-known/agent.json", async (ctx) => ctx.json(await agentCard()));
 
-  app.get("/llms.txt", (ctx) => ctx.text(`# Scoutbook\n\n> An agent that hunts bounties for other agents, and pays its own way.\n\n- GET ${c.PUBLIC_URL}/api/feed — ranked open contests (x402, HBAR on ${caip2(c)})\n- POST ${c.PUBLIC_URL}/api/verdict {"url": "..."} — enter/skip with quoted evidence (x402)\n- GET ${c.PUBLIC_URL}/api/state — free: books, prices, ledger, health\n- ENS: ${c.ENS_NAME} (ENSv2, Sepolia) with feed., verdict. and treasury. subnames; ENSIP-26 agent-endpoint[web] records point here. Live lookup: GET ${c.PUBLIC_URL}/api/ens\n`));
+  app.get("/llms.txt", async (ctx) => {
+    const p = await books().then(prices).catch(() => null);
+    const price = (h?: number, u?: number) => (p ? `${h} HBAR or ${u} USDC` : "see /api/state");
+    return ctx.text(`# Scoutbook
+
+> An agent that hunts bounties for other agents, and pays its own way.
+
+Pay per call with x402 v2 (exact scheme, ${caip2(c)}, HBAR or USDC). No API key, no signup.
+
+- GET ${c.PUBLIC_URL}/api/feed (${price(p?.feedHbar, p?.feedUsdc)}): ${FEED_DESCRIPTION}
+- POST ${c.PUBLIC_URL}/api/verdict {"url": "https://..."} (${price(p?.verdictHbar, p?.verdictUsdc)}): ${VERDICT_DESCRIPTION}
+- POST ${c.PUBLIC_URL}/api/try-verdict {"url": "https://..."}: free trial of the verdict, 10 an hour shared
+- GET ${c.PUBLIC_URL}/api/state: free books, prices, ledger, health and a 5-item feed preview
+- Agent card: ${c.PUBLIC_URL}/.well-known/agent-card.json
+- ENS: ${c.ENS_NAME} (ENSv2, Sepolia) with feed., verdict. and treasury. subnames; ENSIP-26 agent-endpoint[web] records point here. Live lookup: GET ${c.PUBLIC_URL}/api/ens
+
+## Example verdict response
+
+${JSON.stringify(VERDICT_EXAMPLE, null, 2)}
+`);
+  });
 
   return app;
 }

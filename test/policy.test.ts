@@ -21,11 +21,19 @@ describe("runwayDays", () => {
 });
 
 describe("prices", () => {
-  it("base prices when quiet", () => expect(B.prices(s())).toEqual({ verdictHbar: 0.05, feedHbar: 0.02 }));
-  it("busy multiplier above 50 requests", () => expect(B.prices(s({ requests24h: 51, cost24hHbar: 0 })).verdictHbar).toBe(0.075));
-  it("frugal multiplier", () => expect(B.prices(s({ cost24hHbar: 11 / (0.2 * 2.9), requests24h: 1000 })).feedHbar).toBeGreaterThan(0.02));
-  it("cost floor wins over base", () => expect(B.prices(s({ cost24hHbar: 1, requests24h: 10 })).verdictHbar).toBe(0.12));
-  it("capped at MAX_PRICE_HBAR", () => expect(B.prices(s({ cost24hHbar: 9, requests24h: 1, hbarBalance: 5000 })).verdictHbar).toBe(1));
+  it("base prices when quiet", () => expect(B.prices(s({ hbarUsd: 0.05 }))).toEqual({ verdictHbar: 0.25, feedHbar: 0.05, verdictUsdc: 0.01, feedUsdc: 0.003 }));
+  it("busy multiplier above 50 requests", () => expect(B.prices(s({ requests24h: 51, cost24hHbar: 0 })).verdictHbar).toBe(0.375));
+  it("frugal multiplier", () => expect(B.prices(s({ cost24hHbar: 11 / (0.2 * 2.9), requests24h: 10 })).feedHbar).toBeGreaterThan(0.05));
+  it("fixed overheads are not loaded onto each call", () => expect(B.prices(s({ cost24hHbar: 9, requests24h: 1, hbarBalance: 5000 })).verdictHbar).toBe(0.25));
+  it("never below 1.2x the marginal cost of a call", () => {
+    for (const st of [s(), s({ requests24h: 0 }), s({ hbarUsd: 5 })]) {
+      const p = B.prices(st);
+      expect(p.verdictHbar).toBeGreaterThanOrEqual(B.COST_FLOOR_MARGIN * B.MARGINAL_COST_HBAR.verdict);
+      expect(p.verdictUsdc).toBeGreaterThanOrEqual(B.COST_FLOOR_MARGIN * B.MARGINAL_COST_HBAR.verdict * st.hbarUsd - 1e-4);
+    }
+  });
+  it("USDC floor follows the HBAR price", () => expect(B.prices(s({ hbarUsd: 5 })).verdictUsdc).toBe(0.72));
+  it("capped at MAX_PRICE_HBAR", () => expect(B.prices(s({ requests24h: 999, cost24hHbar: 100, hbarBalance: 0.1, usdcBalance: 1 })).verdictHbar).toBeLessThanOrEqual(B.MAX_PRICE_HBAR));
   it("still prices in shutdown", () => expect(B.prices(s({ totalSpentHbar: 20 })).verdictHbar).toBeGreaterThan(0));
 });
 
@@ -55,7 +63,7 @@ describe("approveSwap", () => {
 });
 
 describe("explain", () => {
-  it("includes mode and prices", () => expect(B.explain(s())).toMatch(/^mode=normal .*price=0.05\/0.02/));
+  it("includes mode and prices", () => expect(B.explain(s())).toMatch(/^mode=normal .*price=0.25\/0.05/));
 });
 
 import { approveUsdcSpend, pricesAgree, DAILY_USDC_INPUT_CAP } from "../src/policy/books.js";

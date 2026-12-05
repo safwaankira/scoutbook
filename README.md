@@ -48,18 +48,18 @@ The model reads; code decides.
 |---|---|---|
 | Enter or skip a contest | Quotes evidence from the page for six rules | A pass or fail needs a quote found in the page, otherwise it becomes unknown; any grounded fail on open, eligible or prize means SKIP; four passes means ENTER ([src/scanner/verdict.ts](src/scanner/verdict.ts)) |
 | Ranking the feed | None | Crypto contests only (chain or crypto topic in the title, themes or summary, [src/scanner/sources.ts](src/scanner/sources.ts) `isCrypto`), then prize, time left, prize per entrant ([src/scanner/rank.ts](src/scanner/rank.ts)) |
-| Prices | None | Base 0.05 / 0.02 HBAR, ×1.5 when busy, ×1.25 when runway is short, never below 1.2× cost per request, capped at 1 HBAR ([src/policy/books.ts](src/policy/books.ts)) |
+| Prices | None | Verdict 0.25 HBAR or 0.01 USDC, feed 0.05 HBAR or 0.003 USDC; ×1.5 when busy, ×1.25 when runway is short, never below 1.2× the marginal cost of that call (a verdict buys ~0.12 HBAR of inference), capped at 1 HBAR ([src/policy/books.ts](src/policy/books.ts)) |
 | Buying inputs | None | HBAR: daily cap 2 HBAR (0.5 when frugal, 0 in shutdown), total cap 20 HBAR. USDC: 0.05 USDC a day and never more than the balance. Per-seller price cap enforced in the x402 client; the next seller is hired when one fails ([src/buyer/index.ts](src/buyer/index.ts)) |
 | Inference for paid verdicts | Answers the verdict prompt | Bought per call from Rhizo over x402 (max 0.25 HBAR); if the books refuse or Rhizo is down, DeepSeek is called directly and the verdict says so ([src/buyer/inference.ts](src/buyer/inference.ts)) |
 | Treasury | Proposes HOLD or an HBAR→USDC amount, citing the code-computed facts | Buys a price from Vouch first and holds if it disagrees with SaucerSwap by more than 3%; max 5 HBAR and 25% of balance per swap, 2 swaps a day, slippage ≤1%, only toward a 3-day USDC runway; every proposal, approved or rejected, is logged with the real balances ([src/policy/books.ts](src/policy/books.ts), [src/treasury/index.ts](src/treasury/index.ts), [src/loop.ts](src/loop.ts)) |
 | Shutdown | None | Below $0.50 total or at the 20 HBAR lifetime cap, all spending stops; selling continues |
 
-Every rule has a test in [test/](test/) (62 tests, `npm test`).
+Every rule has a test in [test/](test/) (68 tests, `npm test`).
 
 ## Economic model
 
-- **Revenue:** `GET /api/feed` and `POST /api/verdict`, paid per call in HBAR over x402 (`exact` scheme on Hedera, settled through the Blocky402 facilitator). Price today: 1 HBAR per call. The paid routes are wired in [src/app.ts](src/app.ts).
-- **Unit cost of a paid verdict:** ~0.12 HBAR of inference bought from Rhizo plus HCS fees, so each paid verdict clears about 0.85 HBAR.
+- **Revenue:** `GET /api/feed` and `POST /api/verdict`, paid per call in HBAR or USDC over x402 (`exact` scheme on Hedera, settled through the Blocky402 facilitator). Each 402 response carries x402 Bazaar discovery metadata, the price in both assets and an example response, and `/.well-known/agent.json` aliases the agent card ([src/discovery.ts](src/discovery.ts)). Prices were cut on 6 Dec from 1 HBAR (when fixed overheads were loaded onto each call) to sit under the per-payment caps other agents use. The paid routes are wired in [src/app.ts](src/app.ts).
+- **Unit cost of a paid verdict:** ~0.12 HBAR of inference bought from Rhizo plus HCS fees, so each paid verdict at 0.25 HBAR clears about 0.13 HBAR; fixed overheads (ledger writes, treasury checks) are paid from that margin.
 - **Other costs on Hedera:** HCS ledger writes, a 0.005 USDC price check per treasury decision, swap fees. Network fees and paid node queries are read back from the mirror node and counted as running costs; one-time setup (account, topic, USDC association) is not. SaucerSwap quotes are read through the mirror node's free `contracts/call`: the first swap used paid consensus-node queries (~0.45 HBAR each, more than the swap's slippage protection was worth), which is why that day's costs are high.
 - **One set of books:** every process pulls the HCS topic into its local database before deciding ([src/ledger/sync.ts](src/ledger/sync.ts)), so daily caps and swap counts include everything the agent did, wherever it ran. Health checks are remembered across restarts, so a redeploy no longer repeats them on the ledger.
 - **Off-chain cost (not on HashScan):** the free tier and the treasury model call the DeepSeek API directly, paid by card. Listed here so the books are honest.

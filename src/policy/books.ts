@@ -1,8 +1,13 @@
 // The books: every money decision the agent makes passes through these pure functions.
 // The model may propose a spend or a swap; only this file can approve it. No I/O here.
 
-export const BASE_PRICE_VERDICT_HBAR = 0.05;
-export const BASE_PRICE_FEED_HBAR = 0.02;
+export const BASE_PRICE_VERDICT_HBAR = 0.25;
+export const BASE_PRICE_FEED_HBAR = 0.05;
+/** USDC list prices, for buyers that only hold USDC. Same multipliers as HBAR. */
+export const BASE_PRICE_VERDICT_USDC = 0.01;
+export const BASE_PRICE_FEED_USDC = 0.003;
+/** What one more call costs us, in HBAR: a paid verdict buys inference from Rhizo (~0.12 HBAR); the feed is cached. */
+export const MARGINAL_COST_HBAR = { verdict: 0.12, feed: 0.001 } as const;
 export const MAX_PRICE_HBAR = 1;
 export const COST_FLOOR_MARGIN = 1.2;
 export const BUSY_REQUESTS_24H = 50;
@@ -49,17 +54,27 @@ export function mode(s: BooksState): Mode {
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
-export function prices(s: BooksState): { verdictHbar: number; feedHbar: number } {
+export type Prices = { verdictHbar: number; feedHbar: number; verdictUsdc: number; feedUsdc: number };
+
+/**
+ * Per-call prices. Each price starts at its base, rises when busy or short on runway,
+ * never drops below COST_FLOOR_MARGIN x the marginal cost of that call, and is capped.
+ * Fixed overheads (ledger writes, treasury checks) are paid from the margin, not loaded
+ * onto each call, so prices stay under the per-payment caps other agents use.
+ */
+export function prices(s: BooksState): Prices {
   const m = mode(s);
-  const floor = (COST_FLOOR_MARGIN * s.cost24hHbar) / Math.max(s.requests24h, 1);
-  const adjust = (base: number) => {
-    let p = base;
-    if (s.requests24h > BUSY_REQUESTS_24H) p *= BUSY_MULTIPLIER;
-    if (m === "frugal") p *= FRUGAL_MULTIPLIER;
-    p = Math.max(p, floor);
-    return round4(Math.min(p, MAX_PRICE_HBAR));
+  let mult = 1;
+  if (s.requests24h > BUSY_REQUESTS_24H) mult *= BUSY_MULTIPLIER;
+  if (m === "frugal") mult *= FRUGAL_MULTIPLIER;
+  const hbar = (base: number, marginal: number) => round4(Math.min(Math.max(base * mult, COST_FLOOR_MARGIN * marginal), MAX_PRICE_HBAR));
+  const usdc = (base: number, marginal: number) => round4(Math.max(base * mult, COST_FLOOR_MARGIN * marginal * s.hbarUsd));
+  return {
+    verdictHbar: hbar(BASE_PRICE_VERDICT_HBAR, MARGINAL_COST_HBAR.verdict),
+    feedHbar: hbar(BASE_PRICE_FEED_HBAR, MARGINAL_COST_HBAR.feed),
+    verdictUsdc: usdc(BASE_PRICE_VERDICT_USDC, MARGINAL_COST_HBAR.verdict),
+    feedUsdc: usdc(BASE_PRICE_FEED_USDC, MARGINAL_COST_HBAR.feed),
   };
-  return { verdictHbar: adjust(BASE_PRICE_VERDICT_HBAR), feedHbar: adjust(BASE_PRICE_FEED_HBAR) };
 }
 
 /** USDC inputs (e.g. a paid price oracle) have their own hard daily cap, in USDC. */
