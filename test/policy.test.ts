@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import * as B from "../src/policy/books.js";
+
+const base: B.BooksState = { hbarBalance: 50, usdcBalance: 1, hbarUsd: 0.2, revenue24hHbar: 1, cost24hHbar: 0.1, requests24h: 10, spentTodayHbar: 0, totalSpentHbar: 1, spendCapTotalHbar: 20, swapsToday: 0 };
+const s = (o: Partial<B.BooksState> = {}) => ({ ...base, ...o });
+
+describe("mode", () => {
+  it("normal with a long runway", () => expect(B.mode(s())).toBe("normal"));
+  it("frugal just under 3 days of runway", () => {
+    // total $11; cost $/day = 0.2*x → runway 2.9 → x = 11/(0.2*2.9)
+    expect(B.mode(s({ cost24hHbar: 11 / (0.2 * 2.9) }))).toBe("frugal");
+  });
+  it("normal just over 3 days", () => expect(B.mode(s({ cost24hHbar: 11 / (0.2 * 3.1) }))).toBe("normal"));
+  it("shutdown below $0.50", () => expect(B.mode(s({ hbarBalance: 1, usdcBalance: 0.29 }))).toBe("shutdown"));
+  it("normal at $0.51", () => expect(B.mode(s({ hbarBalance: 1, usdcBalance: 0.31, cost24hHbar: 0 }))).toBe("normal"));
+  it("shutdown at the total spend cap", () => expect(B.mode(s({ totalSpentHbar: 20 }))).toBe("shutdown"));
+});
+
+describe("runwayDays", () => {
+  it("uses a floor of $0.01/day", () => expect(B.runwayDays(s({ cost24hHbar: 0 }))).toBeCloseTo(1100));
+});
+
+describe("prices", () => {
+  it("base prices when quiet", () => expect(B.prices(s())).toEqual({ verdictHbar: 0.05, feedHbar: 0.02 }));
+  it("busy multiplier above 50 requests", () => expect(B.prices(s({ requests24h: 51, cost24hHbar: 0 })).verdictHbar).toBe(0.075));
+  it("frugal multiplier", () => expect(B.prices(s({ cost24hHbar: 11 / (0.2 * 2.9), requests24h: 1000 })).feedHbar).toBeGreaterThan(0.02));
+  it("cost floor wins over base", () => expect(B.prices(s({ cost24hHbar: 1, requests24h: 10 })).verdictHbar).toBe(0.12));
+  it("capped at MAX_PRICE_HBAR", () => expect(B.prices(s({ cost24hHbar: 9, requests24h: 1, hbarBalance: 5000 })).verdictHbar).toBe(1));
+  it("still prices in shutdown", () => expect(B.prices(s({ totalSpentHbar: 20 })).verdictHbar).toBeGreaterThan(0));
+});
+
+describe("approveSpend", () => {
+  const req = { amountHbar: 0.1, purpose: "input", payee: "x" };
+  it("approves a small spend", () => expect(B.approveSpend(s(), req)).toEqual({ ok: true }));
+  it("rejects a bad amount", () => expect(B.approveSpend(s(), { ...req, amountHbar: 0 })).toEqual({ ok: false, reason: "bad amount" }));
+  it("rejects in shutdown", () => expect(B.approveSpend(s({ totalSpentHbar: 20 }), req)).toEqual({ ok: false, reason: "shutdown" }));
+  it("rejects over the daily cap", () => expect(B.approveSpend(s({ spentTodayHbar: 1.95 }), req)).toEqual({ ok: false, reason: "daily cap" }));
+  it("frugal daily cap is lower", () => expect(B.approveSpend(s({ cost24hHbar: 11 / (0.2 * 2.9), spentTodayHbar: 0.45 }), req)).toEqual({ ok: false, reason: "daily cap" }));
+  it("rejects over the total cap", () => expect(B.approveSpend(s({ totalSpentHbar: 19.95 }), req)).toEqual({ ok: false, reason: "total cap" }));
+});
+
+describe("approveSwap", () => {
+  const p = { direction: "HBAR_TO_USDC" as const, amountHbar: 2, slippageBps: 50 };
+  const short = s({ usdcBalance: 0, cost24hHbar: 2 }); // target $1.20
+  it("approves a top-up toward the runway target", () => expect(B.approveSwap(short, p)).toEqual({ ok: true }));
+  it("rejects in shutdown", () => expect(B.approveSwap(s({ totalSpentHbar: 20 }), p)).toEqual({ ok: false, reason: "shutdown" }));
+  it("rejects after two swaps today", () => expect(B.approveSwap({ ...short, swapsToday: 2 }, p)).toEqual({ ok: false, reason: "swap limit" }));
+  it("rejects too big", () => expect(B.approveSwap(short, { ...p, amountHbar: 6 })).toEqual({ ok: false, reason: "too big" }));
+  it("rejects high slippage", () => expect(B.approveSwap(short, { ...p, slippageBps: 150 })).toEqual({ ok: false, reason: "slippage" }));
+  it("rejects more than 25% of HBAR", () => expect(B.approveSwap({ ...short, hbarBalance: 6 }, p)).toEqual({ ok: false, reason: "share" }));
+  it("rejects when the target is met", () => expect(B.approveSwap(s({ usdcBalance: 5, cost24hHbar: 2 }), p)).toEqual({ ok: false, reason: "target met" }));
+  it("rejects USDC→HBAR that dips below target", () => expect(B.approveSwap(s({ usdcBalance: 1.3, cost24hHbar: 2 }), { ...p, direction: "USDC_TO_HBAR" })).toEqual({ ok: false, reason: "below target" }));
+  it("rejects a zero amount", () => expect(B.approveSwap(short, { ...p, amountHbar: 0 })).toEqual({ ok: false, reason: "bad amount" }));
+});
+
+describe("explain", () => {
+  it("includes mode and prices", () => expect(B.explain(s())).toMatch(/^mode=normal .*price=0.05\/0.02/));
+});

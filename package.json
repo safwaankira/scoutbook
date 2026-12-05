@@ -1,0 +1,45 @@
+{
+  "name": "scoutbook",
+  "version": "0.1.0",
+  "description": "An agent that hunts bounties for other agents, and pays its own way.",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "keygen": "tsx scripts/keygen.ts",
+    "topic:create": "tsx scripts/create-topic.ts",
+    "account:check": "tsx scripts/account-check.ts",
+    "tokens:associate": "tsx scripts/associate.ts",
+    "ens:setup": "tsx scripts/ens-setup.ts",
+    "buy:once": "tsx scripts/buy-once.ts",
+    "pay:test": "tsx scripts/pay-test.ts",
+    "treasury:tick": "tsx scripts/treasury-tick.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@hashgraph/sdk": "^2.81.0",
+    "@hono/node-server": "^2.1.11",
+    "@x402/core": "^2.33.0",
+    "@x402/fetch": "^2.33.0",
+    "@x402/hedera": "^2.33.0",
+    "@x402/hono": "^2.33.0",
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^18.0.10",
+    "hono": "^4.13.23",
+    "viem": "^2.58.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

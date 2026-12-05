@@ -1,0 +1,63 @@
+// Enter-or-skip on one contest. The model reads the page and quotes evidence; code makes the call.
+
+export type Check = { rule: Rule; pass: boolean | null; evidence: string };
+export type Rule = "open" | "real_prize" | "eligible" | "fair_judging" | "not_crowded" | "worth_hours";
+export const RULES: Rule[] = ["open", "real_prize", "eligible", "fair_judging", "not_crowded", "worth_hours"];
+
+export interface Verdict {
+  call: "ENTER" | "MAYBE" | "SKIP";
+  checks: Check[];
+  model: string | null;
+}
+
+const SYSTEM = `You judge whether a solo builder from India should enter a contest or bounty.
+Return JSON only: {"checks":[{"rule":"open|real_prize|eligible|fair_judging|not_crowded|worth_hours","pass":true|false|null,"evidence":"<exact short quote from the text, or empty>"}]}
+One check per rule, all six rules. pass=null when the text does not say. Evidence must be copied from the text, max 160 chars.
+Rules: open = still accepting entries; real_prize = a concrete prize amount or reward is stated; eligible = open to individuals worldwide (no US-only/KYC-blocked/team-only); fair_judging = criteria or judges named; not_crowded = small field or many prizes; worth_hours = reward is plausible for under 3 days of work.`;
+
+/** Code decides: any explicit fail on open/eligible/real_prize → SKIP; ≥4 passes → ENTER; else MAYBE. Evidence not found in the text is discarded. */
+export function decide(raw: unknown, text: string): Omit<Verdict, "model"> {
+  const lower = text.toLowerCase();
+  const got = new Map<Rule, Check>();
+  const arr = (raw as { checks?: unknown[] })?.checks ?? [];
+  for (const c of arr as Partial<Check>[]) {
+    if (!c || !RULES.includes(c.rule as Rule)) continue;
+    let evidence = String(c.evidence ?? "").slice(0, 160);
+    let pass = typeof c.pass === "boolean" ? c.pass : null;
+    if (evidence && !lower.includes(evidence.toLowerCase().slice(0, 40))) { evidence = ""; pass = null; } // ungrounded
+    got.set(c.rule as Rule, { rule: c.rule as Rule, pass, evidence });
+  }
+  const checks = RULES.map((r) => got.get(r) ?? { rule: r, pass: null, evidence: "" });
+  const failed = (r: Rule) => checks.find((c) => c.rule === r)?.pass === false;
+  const passes = checks.filter((c) => c.pass === true).length;
+  const call = failed("open") || failed("eligible") || failed("real_prize") ? "SKIP" : passes >= 4 ? "ENTER" : "MAYBE";
+  return { call, checks };
+}
+
+export async function readPage(url: string, f: typeof fetch = fetch): Promise<string> {
+  const r = await f(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; scoutbook/0.1)", accept: "text/html,*/*" }, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`that page returned ${r.status}`);
+  const html = await r.text();
+  return html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 12_000);
+}
+
+export async function verdict(text: string, opts: { apiKey?: string; model: string; f?: typeof fetch }): Promise<Verdict> {
+  const f = opts.f ?? fetch;
+  if (!opts.apiKey) return { ...decide({ checks: [] }, text), model: null };
+  const r = await f("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${opts.apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      model: opts.model,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `<contest>\n${text.slice(0, 12_000)}\n</contest>` }],
+    }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (!r.ok) throw new Error(`model ${r.status}`);
+  const j = (await r.json()) as { choices: { message: { content: string } }[]; model: string };
+  let raw: unknown = {};
+  try { raw = JSON.parse(j.choices[0]?.message?.content ?? "{}"); } catch { /* keep empty */ }
+  return { ...decide(raw, text), model: j.model ?? opts.model };
+}

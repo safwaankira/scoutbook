@@ -1,0 +1,140 @@
+// HTTP surface: free dashboard + state, paid feed and verdict over x402 on Hedera.
+import { Hono } from "hono";
+import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
+import { HTTPFacilitatorClient } from "@x402/core/server";
+import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { HBAR_ASSET_ID } from "@x402/hedera";
+import { caip2, facilitatorUrl, hashscan, type Config } from "./config.js";
+import { listEvents, record, type DB, type TopicWriter } from "./ledger/index.js";
+import { explain, mode, prices, type BooksState } from "./policy/books.js";
+import { readPage, verdict } from "./scanner/verdict.js";
+import type { Ranked } from "./scanner/rank.js";
+import { dashboardHtml } from "./web/dashboard.js";
+
+export interface AppDeps {
+  c: Config;
+  db: DB;
+  topic?: TopicWriter;
+  books: () => Promise<BooksState>;
+  feed: () => { items: Ranked[]; at: string | null; errors: string[] };
+  health: () => Record<string, { ok: boolean; detail: string; at: string }>;
+  lastTreasury: () => unknown;
+  /** Set false in tests to skip the x402 middleware. */
+  payments?: boolean;
+}
+
+const tiny = (hbar: number) => String(Math.round(hbar * 1e8));
+
+export function buildApp(d: AppDeps) {
+  const { c } = d;
+  const app = new Hono();
+  const net = caip2(c);
+  let cachedBooks: { at: number; s: BooksState } | null = null;
+  const books = async () => {
+    if (!cachedBooks || Date.now() - cachedBooks.at > 30_000) cachedBooks = { at: Date.now(), s: await d.books() };
+    return cachedBooks.s;
+  };
+
+  if (d.payments !== false) {
+    const facilitator = new HTTPFacilitatorClient({
+      url: facilitatorUrl(c),
+      ...(c.FACILITATOR_API_KEY
+        ? { createAuthHeaders: async () => { const h = { "X-Api-Key": c.FACILITATOR_API_KEY! }; return { verify: h, settle: h, supported: h }; } }
+        : {}),
+    });
+    const server = new x402ResourceServer(facilitator).register(net, new ExactHederaScheme());
+    server.onAfterSettle(async (ctx) => {
+      const r = ctx.result;
+      if (!r.success) return;
+      const req = (ctx as unknown as { requirements?: { amount?: string } }).requirements;
+      await record({ kind: "earn", memo: "x402 sale", amountTinybar: r.amount ?? req?.amount ?? "0", token: "HBAR", counterparty: r.payer ?? null, txId: r.transaction }, { db: d.db, topic: d.topic });
+    });
+    const price = (which: "verdictHbar" | "feedHbar") => async () => ({ asset: HBAR_ASSET_ID, amount: tiny(prices(await books())[which]) });
+    app.use(
+      paymentMiddleware(
+        {
+          "GET /api/feed": { accepts: { scheme: "exact", network: net, payTo: c.HEDERA_ACCOUNT_ID ?? "0.0.0", price: price("feedHbar") }, description: "Ranked open crypto contests and bounties, refreshed hourly", mimeType: "application/json", serviceName: "Scoutbook" },
+          "POST /api/verdict": { accepts: { scheme: "exact", network: net, payTo: c.HEDERA_ACCOUNT_ID ?? "0.0.0", price: price("verdictHbar") }, description: "Enter-or-skip verdict on one contest, with quoted evidence", mimeType: "application/json", serviceName: "Scoutbook" },
+        },
+        server,
+      ),
+    );
+  }
+
+  app.get("/", (ctx) => ctx.html(dashboardHtml(c)));
+
+  app.get("/api/state", async (ctx) => {
+    let s: BooksState | null = null;
+    let err: string | null = null;
+    try { s = await books(); } catch (e) { err = (e as Error).message; }
+    const f = d.feed();
+    return ctx.json({
+      agent: { account: c.HEDERA_ACCOUNT_ID ?? null, network: c.HEDERA_NETWORK, ens: c.ENS_NAME, topic: c.HCS_LEDGER_TOPIC_ID ?? null, topicUrl: c.HCS_LEDGER_TOPIC_ID ? hashscan(c.HEDERA_NETWORK, "topic", c.HCS_LEDGER_TOPIC_ID) : null },
+      books: s, booksError: err,
+      mode: s ? mode(s) : null, prices: s ? prices(s) : null, summary: s ? explain(s) : null,
+      ledger: listEvents(d.db, 25).map((e) => ({ ...e, txUrl: e.txId ? hashscan(c.HEDERA_NETWORK, "transaction", e.txId) : null })),
+      health: d.health(),
+      treasury: d.lastTreasury(),
+      preview: f.items.slice(0, 5).map(({ title, url, score, why, deadline }) => ({ title, url, score, why, deadline })),
+      feedAt: f.at, feedSize: f.items.length,
+    });
+  });
+
+  app.get("/api/feed", (ctx) => {
+    const f = d.feed();
+    return ctx.json({ at: f.at, count: f.items.length, errors: f.errors, items: f.items });
+  });
+
+  app.post("/api/verdict", async (ctx) => {
+    const body = (await ctx.req.json().catch(() => ({}))) as { url?: string; text?: string };
+    let text = String(body.text ?? "").slice(0, 12_000);
+    try {
+      if (!text && body.url) text = await readPage(String(body.url));
+    } catch (e) {
+      return ctx.json({ error: (e as Error).message }, 422);
+    }
+    if (text.length < 40) return ctx.json({ error: 'send {"url":"https://..."} or {"text":"the contest rules, 40+ characters"}' }, 400);
+    const v = await verdict(text, { apiKey: c.DEEPSEEK_API_KEY, model: c.DEEPSEEK_MODEL });
+    return ctx.json({ ...v, input: { url: body.url ?? null, chars: text.length }, at: new Date().toISOString() });
+  });
+
+  // Free tier for humans and judges: a few verdicts an hour, no wallet needed.
+  let freeWindow = { start: Date.now(), used: 0 };
+  app.post("/api/try-verdict", async (ctx) => {
+    if (Date.now() - freeWindow.start > 3_600_000) freeWindow = { start: Date.now(), used: 0 };
+    if (freeWindow.used >= 10) return ctx.json({ error: "free verdicts used up this hour; agents can pay per call at POST /api/verdict" }, 429);
+    freeWindow.used++;
+    const body = (await ctx.req.json().catch(() => ({}))) as { url?: string; text?: string };
+    let text = String(body.text ?? "").slice(0, 12_000);
+    try { if (!text && body.url) text = await readPage(String(body.url)); } catch (e) { return ctx.json({ error: (e as Error).message }, 422); }
+    if (text.length < 40) return ctx.json({ error: "paste a contest link or its rules (40+ characters)" }, 400);
+    const v = await verdict(text, { apiKey: c.DEEPSEEK_API_KEY, model: c.DEEPSEEK_MODEL });
+    await record({ kind: "decision", memo: `free verdict: ${v.call}` }, { db: d.db }); // local only, no HCS fee
+    return ctx.json({ ...v, free: true, at: new Date().toISOString() });
+  });
+
+  app.get("/api/health", (ctx) => {
+    const h = d.health();
+    const ok = Object.values(h).every((x) => x.ok);
+    return ctx.json({ ok, checks: h }, ok ? 200 : 503);
+  });
+
+  app.get("/.well-known/agent-card.json", async (ctx) => {
+    const p = await books().then(prices).catch(() => null);
+    return ctx.json({
+      name: "Scoutbook", ens: c.ENS_NAME,
+      description: "Finds and ranks open crypto contests and bounties. Pays its own way on Hedera.",
+      url: c.PUBLIC_URL,
+      payments: { protocol: "x402", network: caip2(c), asset: "HBAR", payTo: c.HEDERA_ACCOUNT_ID ?? null },
+      skills: [
+        { id: "feed", method: "GET", path: "/api/feed", priceHbar: p?.feedHbar ?? null },
+        { id: "verdict", method: "POST", path: "/api/verdict", body: { url: "string" }, priceHbar: p?.verdictHbar ?? null },
+      ],
+      ledger: c.HCS_LEDGER_TOPIC_ID ? hashscan(c.HEDERA_NETWORK, "topic", c.HCS_LEDGER_TOPIC_ID) : null,
+    });
+  });
+
+  app.get("/llms.txt", (ctx) => ctx.text(`# Scoutbook\n\n> An agent that hunts bounties for other agents, and pays its own way.\n\n- GET ${c.PUBLIC_URL}/api/feed — ranked open contests (x402, HBAR on ${caip2(c)})\n- POST ${c.PUBLIC_URL}/api/verdict {"url": "..."} — enter/skip with quoted evidence (x402)\n- GET ${c.PUBLIC_URL}/api/state — free: books, prices, ledger, health\n- ENS: ${c.ENS_NAME}\n`));
+
+  return app;
+}

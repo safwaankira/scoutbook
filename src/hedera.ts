@@ -1,0 +1,91 @@
+// Thin wrapper over the Hedera SDK: one client for the agent's own account.
+import {
+  AccountId, Client, PrivateKey, TopicId, TopicMessageSubmitTransaction, TopicCreateTransaction,
+  TransferTransaction, Hbar, HbarUnit, TokenAssociateTransaction, TokenId, AccountBalanceQuery,
+} from "@hashgraph/sdk";
+import { USDC, mirrorBase, type Config } from "./config.js";
+import type { TopicWriter } from "./ledger/index.js";
+
+export function agentKey(c: Config): PrivateKey {
+  const k = c.HEDERA_PRIVATE_KEY.replace(/^0x/, "");
+  return PrivateKey.fromStringECDSA(k);
+}
+
+export function agentClient(c: Config): Client {
+  if (!c.HEDERA_ACCOUNT_ID) throw new Error("HEDERA_ACCOUNT_ID is not set (fund the agent's EVM address first, then run npm run account:check)");
+  const client = c.HEDERA_NETWORK === "mainnet" ? Client.forMainnet() : Client.forTestnet();
+  client.setOperator(AccountId.fromString(c.HEDERA_ACCOUNT_ID), agentKey(c));
+  client.setDefaultMaxTransactionFee(new Hbar(2));
+  return client;
+}
+
+export class HederaTopicWriter implements TopicWriter {
+  constructor(private client: Client, private topicId: string) {}
+  async submit(json: string): Promise<{ sequence: number }> {
+    const tx = await new TopicMessageSubmitTransaction({ topicId: TopicId.fromString(this.topicId), message: json }).execute(this.client);
+    const receipt = await tx.getReceipt(this.client);
+    return { sequence: Number(receipt.topicSequenceNumber ?? 0) };
+  }
+}
+
+export async function createTopic(client: Client, memo: string, key: PrivateKey): Promise<string> {
+  const tx = await new TopicCreateTransaction().setTopicMemo(memo).setSubmitKey(key.publicKey).setAdminKey(key.publicKey).execute(client);
+  const r = await tx.getReceipt(client);
+  return r.topicId!.toString();
+}
+
+export async function transferHbar(client: Client, from: string, to: string, hbar: number, memo: string): Promise<string> {
+  const amount = Hbar.from(hbar, HbarUnit.Hbar);
+  const tx = await new TransferTransaction()
+    .addHbarTransfer(AccountId.fromString(from), amount.negated())
+    .addHbarTransfer(AccountId.fromString(to), amount)
+    .setTransactionMemo(memo.slice(0, 100))
+    .execute(client);
+  await tx.getReceipt(client);
+  return tx.transactionId.toString();
+}
+
+export async function associateUsdc(client: Client, account: string, net: "testnet" | "mainnet", key: PrivateKey): Promise<string> {
+  const tx = await new TokenAssociateTransaction()
+    .setAccountId(AccountId.fromString(account))
+    .setTokenIds([TokenId.fromString(USDC[net])])
+    .freezeWith(client)
+    .sign(key);
+  const res = await tx.execute(client);
+  await res.getReceipt(client);
+  return res.transactionId.toString();
+}
+
+export async function balances(client: Client, account: string, net: "testnet" | "mainnet"): Promise<{ hbar: number; usdc: number }> {
+  const b = await new AccountBalanceQuery().setAccountId(AccountId.fromString(account)).execute(client);
+  const usdcRaw = b.tokens?.get(TokenId.fromString(USDC[net]));
+  return { hbar: b.hbars.to(HbarUnit.Hbar).toNumber(), usdc: usdcRaw ? Number(usdcRaw.toString()) / 10 ** USDC.decimals : 0 };
+}
+
+/** Mirror Node: account id that owns an EVM alias (after the first HBAR transfer auto-creates it). */
+export async function accountForEvm(net: "testnet" | "mainnet", evm: string, f: typeof fetch = fetch): Promise<string | null> {
+  const r = await f(`${mirrorBase(net)}/api/v1/accounts/${evm}`);
+  if (!r.ok) return null;
+  const j = (await r.json()) as { account?: string };
+  return j.account ?? null;
+}
+
+/** HBAR price in USD from the Mirror Node exchange rate (cents per HBAR). */
+export async function hbarUsd(net: "testnet" | "mainnet", f: typeof fetch = fetch): Promise<number> {
+  const r = await f(`${mirrorBase(net)}/api/v1/network/exchangerate`);
+  if (!r.ok) throw new Error(`exchange rate ${r.status}`);
+  const j = (await r.json()) as { current_rate: { cent_equivalent: number; hbar_equivalent: number } };
+  return j.current_rate.cent_equivalent / j.current_rate.hbar_equivalent / 100;
+}
+
+/** Decoded JSON messages from a topic, oldest first. */
+export async function topicMessages(net: "testnet" | "mainnet", topicId: string, limit = 50, f: typeof fetch = fetch): Promise<unknown[]> {
+  const r = await f(`${mirrorBase(net)}/api/v1/topics/${topicId}/messages?limit=${limit}&order=desc`);
+  if (!r.ok) return [];
+  const j = (await r.json()) as { messages: { message: string; sequence_number: number; consensus_timestamp: string }[] };
+  const out: unknown[] = [];
+  for (const m of j.messages.reverse()) {
+    try { out.push({ seq: m.sequence_number, at: m.consensus_timestamp, ...JSON.parse(Buffer.from(m.message, "base64").toString("utf8")) }); } catch { /* skip */ }
+  }
+  return out;
+}

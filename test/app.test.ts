@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
+import { openDb, record } from "../src/ledger/index.js";
+
+const c = loadConfig({ HEDERA_PRIVATE_KEY: "a".repeat(64), HEDERA_ACCOUNT_ID: "0.0.1234", HCS_LEDGER_TOPIC_ID: "0.0.99" });
+const books = async () => ({ hbarBalance: 10, usdcBalance: 1, hbarUsd: 0.2, revenue24hHbar: 0, cost24hHbar: 0, requests24h: 0, spentTodayHbar: 0, totalSpentHbar: 0, spendCapTotalHbar: 20, swapsToday: 0 });
+
+describe("app", async () => {
+  const db = openDb(":memory:");
+  await record({ kind: "earn", memo: "sale", amountTinybar: "5000000", token: "HBAR", txId: "0.0.5@1.2" }, { db });
+  const app = buildApp({ c, db, books, payments: false, feed: () => ({ items: [], at: null, errors: [] }), health: () => ({ mirror: { ok: true, detail: "ok", at: "x" } }), lastTreasury: () => null });
+
+  it("serves the dashboard", async () => {
+    const r = await app.request("/");
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain("Scoutbook");
+  });
+  it("state has books, prices and ledger with hashscan links", async () => {
+    const j = (await (await app.request("/api/state")).json()) as any;
+    expect(j.mode).toBe("normal");
+    expect(j.prices.verdictHbar).toBe(0.05);
+    expect(j.ledger[0].txUrl).toBe("https://hashscan.io/testnet/transaction/0.0.5@1.2");
+    expect(j.agent.topicUrl).toContain("/topic/0.0.99");
+  });
+  it("agent card lists both skills with live prices", async () => {
+    const j = (await (await app.request("/.well-known/agent-card.json")).json()) as any;
+    expect(j.skills.map((s: any) => s.id)).toEqual(["feed", "verdict"]);
+    expect(j.payments.network).toBe("hedera:testnet");
+  });
+  it("try-verdict needs input", async () => {
+    const r = await app.request("/api/try-verdict", { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
+    expect(r.status).toBe(400);
+  });
+  it("paid routes return 402 when payments are on", async () => {
+    const paid = buildApp({ c, db, books, feed: () => ({ items: [], at: null, errors: [] }), health: () => ({}), lastTreasury: () => null });
+    const r = await paid.request("/api/feed");
+    expect([402, 500]).toContain(r.status); // 500 only if the facilitator can't be reached from the test runner
+  });
+});

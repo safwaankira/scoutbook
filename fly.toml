@@ -1,0 +1,24 @@
+# One small always-on machine (~$2/month) plus a 1 GB volume for the SQLite ledger copy.
+app = "scoutbook"
+primary_region = "sin"
+
+[build]
+
+[env]
+  PORT = "8080"
+  DB_PATH = "/data/scoutbook.db"
+
+[[mounts]]
+  source = "scoutbook_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
