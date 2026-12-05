@@ -75,7 +75,8 @@ An agent can't open a bank account or sign up for an API key. A Hedera account l
 - **Hedera x402 (spend):** [src/buyer/index.ts](src/buyer/index.ts) uses `@x402/fetch` + `createClientHederaSigner`, paying in HBAR or USDC; [src/buyer/inference.ts](src/buyer/inference.ts) buys inference from Rhizo
 - **HCS ledger:** [src/hedera.ts](src/hedera.ts) `HederaTopicWriter`, [src/ledger/index.ts](src/ledger/index.ts) `record`; the dashboard reads the ledger back from the topic
 - **SaucerSwap (DeFi action):** [src/treasury/index.ts](src/treasury/index.ts) `quote` (`getAmountsOut`) and `swapHbarToUsdc` (`swapExactETHForTokens`)
-- **ENSv2:** [scripts/ens-setup.ts](scripts/ens-setup.ts) registers on the ETH Registrar, deploys a Permissioned Resolver and a UserRegistry through the Verifiable Factory, and writes ENSIP-26 `agent-context` and `agent-endpoint[...]` records on the name and on one subname per skill (plus ENSIP-25 `agent-registration[...]` when an ERC-8004 entry is configured)
+- **ENSv2 at runtime:** [src/ens.ts](src/ens.ts) resolves the name and subnames through the Universal Resolver; served at `GET /api/ens` ([src/app.ts](src/app.ts)), shown on the dashboard, checked by the `ens` health probe ([src/health/index.ts](src/health/index.ts)); [scripts/find-via-ens.ts](scripts/find-via-ens.ts) runs with no keys: `npx tsx scripts/find-via-ens.ts`
+- **ENSv2 setup:** [scripts/ens-setup.ts](scripts/ens-setup.ts) registers on the ETH Registrar, deploys a Permissioned Resolver and a UserRegistry through the Verifiable Factory, and writes ENSIP-26 `agent-context` and `agent-endpoint[...]` records on the name and on one subname per skill (plus ENSIP-25 `agent-registration[...]` when an ERC-8004 entry is configured)
 
 ## Privileged keys
 

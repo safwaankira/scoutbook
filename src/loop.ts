@@ -24,7 +24,8 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
   async function scan() {
     const [a, b] = await Promise.all([devpost(), githubBounties(c.GITHUB_TOKEN)]);
     const errors = [a.error, b.error].filter(Boolean) as string[];
-    const items = rank([...a.items, ...b.items].filter(isCrypto));
+    // crypto only, and worth a paid call: GitHub bounties need a stated prize of at least $50
+    const items = rank([...a.items, ...b.items].filter((i) => isCrypto(i) && (i.source !== "github" || ((i.prizeUsd ?? 0) >= 50 && !/test bounty/i.test(i.title)))));
     feed = items.length ? { items, at: new Date().toISOString(), errors } : { ...feed, items: feed.items.filter(isCrypto), errors };
     kvSet(db, "feed", JSON.stringify(feed));
     console.log(`scan: ${items.length} ranked, errors=${errors.join(",") || "none"}`);

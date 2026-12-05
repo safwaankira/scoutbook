@@ -1,9 +1,10 @@
 // What another agent does: find Scoutbook's paid verdict endpoint through ENSv2, then ask it for a price.
 // No payment is made; the x402 402 response carries the quote. Usage: npx tsx scripts/find-via-ens.ts [name]
-import { config } from "../src/config.js";
 import { resolveAgent } from "../src/ens.js";
+import type { Config } from "../src/config.js";
 
-const c = config();
+// Needs no keys or .env: only a Sepolia RPC (public default) and the name.
+const c = { ENS_NAME: process.env.ENS_NAME ?? "scoutbook.eth", SEPOLIA_RPC_URL: process.env.SEPOLIA_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com" } as Config;
 const name = process.argv[2] ?? `verdict.${c.ENS_NAME}`;
 const e = await resolveAgent(c, name);
 console.log(`${name} → ${e.web ?? "(no agent-endpoint[web])"}`);

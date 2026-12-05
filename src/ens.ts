@@ -11,12 +11,12 @@ export const SKILLS = ["feed", "verdict", "treasury"] as const;
 export type EnsEntry = { name: string; address: string | null; web: string | null; a2a: string | null; context: string | null };
 export type EnsProfile = { at: string; resolver: string; network: "sepolia"; entries: EnsEntry[] };
 
-export function ensClient(c: Config) {
+export function ensClient(c: Pick<Config, "SEPOLIA_RPC_URL">) {
   return createPublicClient({ chain: sepolia, transport: http(c.SEPOLIA_RPC_URL, { timeout: 10_000 }) });
 }
 
 /** Resolves one name's agent records (ENSIP-26) through the Universal Resolver. */
-export async function resolveAgent(c: Config, name: string): Promise<EnsEntry> {
+export async function resolveAgent(c: Pick<Config, "SEPOLIA_RPC_URL">, name: string): Promise<EnsEntry> {
   const pub = ensClient(c);
   const n = normalize(name);
   const text = (key: string) => pub.getEnsText({ name: n, key, universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER }).catch(() => null);
