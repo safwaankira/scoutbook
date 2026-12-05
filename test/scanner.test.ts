@@ -45,3 +45,19 @@ describe("verdict.decide", () => {
   });
   it("MAYBE with no model", () => expect(decide({}, text).call).toBe("MAYBE"));
 });
+
+import { verdict as runVerdict } from "../src/scanner/verdict.js";
+describe("paid inference routing", () => {
+  const text = "Submissions open until Dec 20. Prize pool $5,000 for the winner. Open to individuals worldwide. Judged by named judges.";
+  it("uses the paid seller when it answers", async () => {
+    const v = await runVerdict(text, { model: "m", paidChat: async () => ({ content: '{"checks":[{"rule":"open","pass":true,"evidence":"Submissions open until Dec 20"}]}', model: "x via Rhizo", paid: 0.11, asset: "HBAR", txId: "0.0.1@1.2" }) });
+    expect(v.inference?.via).toBe("rhizo-x402");
+    expect(v.inference?.txId).toBe("0.0.1@1.2");
+  });
+  it("routes around a failed seller to the direct API", async () => {
+    const f = (async () => new Response(JSON.stringify({ model: "deepseek", choices: [{ message: { content: '{"checks":[]}' } }] }))) as unknown as typeof fetch;
+    const v = await runVerdict(text, { model: "m", apiKey: "k", f, paidChat: async () => ({ failed: "books said no: daily cap" }) });
+    expect(v.inference?.via).toBe("deepseek-direct");
+    expect(v.inference?.note).toContain("daily cap");
+  });
+});

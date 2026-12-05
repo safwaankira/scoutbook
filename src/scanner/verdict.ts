@@ -8,7 +8,13 @@ export interface Verdict {
   call: "ENTER" | "MAYBE" | "SKIP";
   checks: Check[];
   model: string | null;
+  /** Who served the inference: bought per call from another agent over x402, or the DeepSeek API directly. */
+  inference?: { via: "rhizo-x402" | "deepseek-direct" | "none"; paid?: number; asset?: string; txId?: string | null; note?: string };
 }
+
+export type ChatMessage = { role: "system" | "user"; content: string };
+/** A paid chat call bought from another agent. Returns null when it could not be bought (books said no, seller down). */
+export type PaidChat = (messages: ChatMessage[]) => Promise<{ content: string; model: string; paid: number; asset: string; txId: string | null } | { failed: string }>;
 
 const SYSTEM = `You judge whether a solo builder from India should enter a contest or bounty.
 Return JSON only: {"checks":[{"rule":"open|real_prize|eligible|fair_judging|not_crowded|worth_hours","pass":true|false|null,"evidence":"<exact short quote from the text, or empty>"}]}
@@ -46,9 +52,21 @@ export async function readPage(url: string, f: typeof fetch = fetch): Promise<st
   throw new Error(`that page returned ${direct?.status ?? "no answer"}; paste the rules text instead`);
 }
 
-export async function verdict(text: string, opts: { apiKey?: string; model: string; f?: typeof fetch }): Promise<Verdict> {
+export async function verdict(text: string, opts: { apiKey?: string; model: string; f?: typeof fetch; paidChat?: PaidChat }): Promise<Verdict> {
   const f = opts.f ?? fetch;
-  if (!opts.apiKey) return { ...decide({ checks: [] }, text), model: null };
+  const messages: ChatMessage[] = [{ role: "system", content: SYSTEM }, { role: "user", content: `<contest>\n${text.slice(0, 12_000)}\n</contest>` }];
+  let note: string | undefined;
+  if (opts.paidChat) {
+    // Inference is the agent's main input: buy it per call; if that fails, route around to the direct API.
+    const r = await opts.paidChat(messages).catch((e) => ({ failed: (e as Error).message }));
+    if ("content" in r) {
+      let raw: unknown = {};
+      try { raw = JSON.parse(r.content.replace(/^```(json)?|```$/g, "").trim()); } catch { /* keep empty */ }
+      return { ...decide(raw, text), model: r.model, inference: { via: "rhizo-x402", paid: r.paid, asset: r.asset, txId: r.txId } };
+    }
+    note = `paid inference unavailable (${r.failed.slice(0, 80)}); used DeepSeek directly`;
+  }
+  if (!opts.apiKey) return { ...decide({ checks: [] }, text), model: null, inference: { via: "none", note } };
   const r = await f("https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { authorization: `Bearer ${opts.apiKey}`, "content-type": "application/json" },
@@ -56,7 +74,7 @@ export async function verdict(text: string, opts: { apiKey?: string; model: stri
       model: opts.model,
       temperature: 0,
       response_format: { type: "json_object" },
-      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `<contest>\n${text.slice(0, 12_000)}\n</contest>` }],
+      messages,
     }),
     signal: AbortSignal.timeout(90_000),
   });
@@ -64,5 +82,5 @@ export async function verdict(text: string, opts: { apiKey?: string; model: stri
   const j = (await r.json()) as { choices: { message: { content: string } }[]; model: string };
   let raw: unknown = {};
   try { raw = JSON.parse(j.choices[0]?.message?.content ?? "{}"); } catch { /* keep empty */ }
-  return { ...decide(raw, text), model: j.model ?? opts.model };
+  return { ...decide(raw, text), model: j.model ?? opts.model, inference: { via: "deepseek-direct", note } };
 }

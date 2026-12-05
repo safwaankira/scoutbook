@@ -51,7 +51,7 @@ export async function buyInput(
     });
     const pay = wrapFetchWithPayment(deps.f ?? fetch, client);
     try {
-      const res = await pay(s.url, { method: s.method, headers: { "content-type": "application/json" }, body: s.method === "POST" ? JSON.stringify(s.body ?? {}) : undefined, signal: AbortSignal.timeout(30_000) });
+      const res = await pay(s.url, { method: s.method, headers: { "content-type": "application/json" }, body: s.method === "POST" ? JSON.stringify(s.body ?? {}) : undefined, signal: AbortSignal.timeout(90_000) });
       if (!res.ok) { tried.push({ seller: s.name, reason: `status ${res.status}` }); continue; }
       const settle = new x402HTTPClient(client).getPaymentSettleResponse((n) => res.headers.get(n));
       const data = await res.json().catch(() => null);

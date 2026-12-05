@@ -8,7 +8,7 @@ import { caip2, facilitatorUrl, hashscan, type Config } from "./config.js";
 import { listEvents, record, type DB, type TopicWriter } from "./ledger/index.js";
 import { topicMessages } from "./hedera.js";
 import { explain, mode, prices, type BooksState } from "./policy/books.js";
-import { readPage, verdict } from "./scanner/verdict.js";
+import { readPage, verdict, type PaidChat } from "./scanner/verdict.js";
 import type { Ranked } from "./scanner/rank.js";
 import { dashboardHtml } from "./web/dashboard.js";
 
@@ -20,6 +20,8 @@ export interface AppDeps {
   feed: () => { items: Ranked[]; at: string | null; errors: string[] };
   health: () => Record<string, { ok: boolean; detail: string; at: string }>;
   lastTreasury: () => unknown;
+  /** Buys inference from another agent for paid verdicts (see src/buyer/inference.ts). */
+  paidChat?: PaidChat;
   /** Set false in tests to skip the x402 middleware. */
   payments?: boolean;
 }
@@ -110,7 +112,8 @@ export function buildApp(d: AppDeps) {
       return ctx.json({ error: (e as Error).message }, 422);
     }
     if (text.length < 40) return ctx.json({ error: 'send {"url":"https://..."} or {"text":"the contest rules, 40+ characters"}' }, 400);
-    const v = await verdict(text, { apiKey: c.DEEPSEEK_API_KEY, model: c.DEEPSEEK_MODEL });
+    // paid verdicts buy their inference from another agent; the free tier below does not spend
+    const v = await verdict(text, { apiKey: c.DEEPSEEK_API_KEY, model: c.DEEPSEEK_MODEL, paidChat: d.paidChat });
     return ctx.json({ ...v, input: { url: body.url ?? null, chars: text.length }, at: new Date().toISOString() });
   });
 

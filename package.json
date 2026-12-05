@@ -14,7 +14,8 @@
     "ens:setup": "tsx scripts/ens-setup.ts",
     "buy:once": "tsx scripts/buy-once.ts",
     "pay:test": "tsx scripts/pay-test.ts",
-    "treasury:tick": "tsx scripts/treasury-tick.ts"
+    "treasury:tick": "tsx scripts/treasury-tick.ts",
+    "verdict:paid": "tsx scripts/paid-verdict.ts"
   },
   "license": "MIT",
   "dependencies": {
