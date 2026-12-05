@@ -19,7 +19,17 @@ export type Proposal = (SwapProposal & { reason: string }) | { direction: "HOLD"
 
 const SYSTEM = `You manage the treasury of an AI agent that earns and spends HBAR. Keep a USDC runway so it can pay its costs if HBAR falls.
 You may only propose: {"direction":"HBAR_TO_USDC","amountHbar":<number>,"slippageBps":<int>,"reason":"..."} or {"direction":"HOLD","amountHbar":0,"slippageBps":0,"reason":"..."}.
-Return JSON only. Code checks your proposal against hard limits and may reject it.`;
+Return JSON only. Code checks your proposal against hard limits and may reject it.
+In "reason", cite only the exact numbers under "facts" (e.g. "USDC $0.22 vs $0.33 target"). Never describe a balance as zero, empty, low or high in words.`;
+
+/** The numbers the model must reason from, computed in code. Also written to the ledger next to the model's reason. */
+export function treasuryFacts(s: BooksState) {
+  const target = usdcTarget(s);
+  const r = (n: number, d = 4) => Math.round(n * 10 ** d) / 10 ** d;
+  return { usdcBalanceUsd: r(s.usdcBalance), usdcTargetUsd: r(target), usdcGapUsd: r(Math.max(0, target - s.usdcBalance)), hbarBalance: r(s.hbarBalance, 2), hbarUsd: r(s.hbarUsd, 5) };
+}
+
+export const factLine = (s: BooksState) => { const f = treasuryFacts(s); return `USDC $${f.usdcBalanceUsd} vs $${f.usdcTargetUsd} target, ${f.hbarBalance} HBAR at $${f.hbarUsd}`; };
 
 /** Rule-based fallback proposal when no model key is set: top up USDC toward the runway target. */
 export function ruleProposal(s: BooksState): Proposal {
@@ -39,7 +49,7 @@ export async function modelProposal(s: BooksState, quoteUsdcPerHbar: number, opt
       model: opts.model, temperature: 0, response_format: { type: "json_object" },
       messages: [
         { role: "system", content: SYSTEM },
-        { role: "user", content: JSON.stringify({ books: s, summary: explain(s), usdcTarget: usdcTarget(s), saucerswapQuoteUsdcPerHbar: quoteUsdcPerHbar, oracleUsdPerHbar: s.hbarUsd }) },
+        { role: "user", content: JSON.stringify({ facts: treasuryFacts(s), books: s, summary: explain(s), usdcTarget: usdcTarget(s), saucerswapQuoteUsdcPerHbar: quoteUsdcPerHbar, oracleUsdPerHbar: s.hbarUsd }) },
       ],
     }),
     signal: AbortSignal.timeout(60_000),

@@ -7,7 +7,7 @@ import { liveBooks } from "./state.js";
 import { devpost, githubBounties } from "./scanner/sources.js";
 import { rank, type Ranked } from "./scanner/rank.js";
 import { probes, runChecks, type Checks } from "./health/index.js";
-import { extractPrice, modelProposal, quote, swapHbarToUsdc } from "./treasury/index.js";
+import { extractPrice, factLine, modelProposal, quote, swapHbarToUsdc } from "./treasury/index.js";
 import { approveSwap, pricesAgree } from "./policy/books.js";
 import { buyInput, parseSellers } from "./buyer/index.js";
 
@@ -52,16 +52,16 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
     const p = await modelProposal(s, usdcPerHbar, { apiKey: c.DEEPSEEK_API_KEY, model: c.DEEPSEEK_MODEL });
     let outcome: Record<string, unknown> = { at: new Date().toISOString(), proposal: p, quoteUsdcPerHbar: usdcPerHbar, oracleUsdPerHbar: oracle, oracleSource: bought.ok ? bought.seller : "none (mirror rate)" };
     if (p.direction === "HOLD") {
-      await record({ kind: "decision", memo: `treasury HOLD: ${p.reason}` }, deps);
+      await record({ kind: "decision", memo: `treasury HOLD [${factLine(s)}]: ${p.reason}` }, deps);
       outcome = { ...outcome, result: "hold" };
     } else {
       const d = approveSwap(s, p);
       if (!d.ok) {
-        await record({ kind: "decision", memo: `treasury proposal REJECTED (${d.reason}): ${p.amountHbar} HBAR to USDC; ${p.reason}` }, deps);
+        await record({ kind: "decision", memo: `treasury proposal REJECTED (${d.reason}) [${factLine(s)}]: ${p.amountHbar} HBAR to USDC; ${p.reason}` }, deps);
         outcome = { ...outcome, result: "rejected", reason: d.reason };
       } else {
         const { txId } = await swapHbarToUsdc(client, s, p, `0x${agentKey(c).publicKey.toEvmAddress()}`);
-        await record({ kind: "swap", memo: `swapped ${p.amountHbar} HBAR to USDC on SaucerSwap: ${p.reason}`, amountTinybar: String(Math.round(p.amountHbar * 1e8)), token: "HBAR", counterparty: "SaucerSwap V1", txId }, deps);
+        await record({ kind: "swap", memo: `swapped ${p.amountHbar} HBAR to USDC on SaucerSwap [${factLine(s)}]: ${p.reason}`, amountTinybar: String(Math.round(p.amountHbar * 1e8)), token: "HBAR", counterparty: "SaucerSwap V1", txId }, deps);
         outcome = { ...outcome, result: "swapped", txUrl: hashscan("mainnet", "transaction", txId) };
       }
     }

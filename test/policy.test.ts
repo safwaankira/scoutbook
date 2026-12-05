@@ -77,3 +77,11 @@ describe("paid oracle guardrails", () => {
     expect(extractPrice({ nothing: 1 })).toBeNull();
   });
 });
+
+import { factLine } from "../src/treasury/index.js";
+describe("treasury facts", () => {
+  it("writes exact balances, not adjectives", () => {
+    const s = { hbarBalance: 35.3, usdcBalance: 0.2179, hbarUsd: 0.04619, revenue24hHbar: 0, cost24hHbar: 2.4, requests24h: 0, spentTodayHbar: 0, totalSpentHbar: 0, spendCapTotalHbar: 20, swapsToday: 0 };
+    expect(factLine(s)).toBe("USDC $0.2179 vs $0.3326 target, 35.3 HBAR at $0.04619");
+  });
+});

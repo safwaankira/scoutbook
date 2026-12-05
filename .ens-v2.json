@@ -1,0 +1,16 @@
+{
+  "tx:deploy resolver": "0xc7ea9c90ac8830cae9a0fcd52857e9234e1f8659162d2db46d6303a5bb80f15f",
+  "resolver": "0x013C8bB683A4a9A64086aa60763564397Eb26aaD",
+  "tx:mint MockUSDC": "0x00b31081ba7e7ce405defea593b8e2b5c82de53075b84fb6cae20f180ef8daa7",
+  "tx:approve registrar": "0x6af51cebf88063968a88feff261fcde2c97c25ed955056a51a3e24b0f813af7b",
+  "tx:commit": "0x1704bb5585b91b9bee911cc442c4a45d5ae26ae9ba3df49ebe8720ca85912170",
+  "tx:register scoutbook.eth": "0x69bc9cb661a3b33efd3ec4b7c8579df68a4c56c4738e02876c91bb2346f2e04e",
+  "tx:deploy userRegistry": "0x4bc937a0c924da0fe49686432775a23fedeabebae3899e7abbee3811664f9a34",
+  "userRegistry": "0x4f41D5bc8aE8f67Ccd391B35FE29995DE91fCc91",
+  "tx:register feed.scoutbook.eth": "0x623439b9ce16674df5014a87ad01338b17e7eda91fd7ba395dd3ad721d81f1c3",
+  "tx:register verdict.scoutbook.eth": "0x0e69cf365dbdd33342fe4d42ffe9f8d229f54f6c8e6145d49b76e3a8a985664f",
+  "tx:register treasury.scoutbook.eth": "0x289be1980c0db3663b98017b27823bbeb1450d47bf7a2e661f07f9af9e8f6a08",
+  "tx:records (12)": "0x15dc728c421849f511e2361f92e0ad3a5c09e4d4c06d4a526490e0eb355a513c",
+  "name": "scoutbook.eth",
+  "owner": "0x10ED9D58cbAA65eF235Af3bC25200a6D93fCe614"
+}
