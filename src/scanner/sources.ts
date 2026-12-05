@@ -65,7 +65,8 @@ export function parseDevpostEnd(s: string | undefined): string | null {
 
 export async function githubBounties(token?: string, f: typeof fetch = fetch): Promise<SourceResult> {
   try {
-    const q = encodeURIComponent('label:bounty state:open is:issue "$"');
+    // crypto bounties only: GitHub's search ORs the chain terms, isCrypto() re-checks each result
+    const q = encodeURIComponent('label:bounty state:open is:issue (web3 OR blockchain OR solana OR ethereum OR hedera)');
     const r = await f(`https://api.github.com/search/issues?q=${q}&sort=created&order=desc&per_page=30`, {
       headers: { accept: "application/vnd.github+json", "user-agent": "scoutbook/0.1", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });

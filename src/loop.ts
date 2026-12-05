@@ -25,7 +25,7 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
     const [a, b] = await Promise.all([devpost(), githubBounties(c.GITHUB_TOKEN)]);
     const errors = [a.error, b.error].filter(Boolean) as string[];
     const items = rank([...a.items, ...b.items].filter(isCrypto));
-    feed = items.length ? { items, at: new Date().toISOString(), errors } : { ...feed, errors };
+    feed = items.length ? { items, at: new Date().toISOString(), errors } : { ...feed, items: feed.items.filter(isCrypto), errors };
     kvSet(db, "feed", JSON.stringify(feed));
     console.log(`scan: ${items.length} ranked, errors=${errors.join(",") || "none"}`);
   }
