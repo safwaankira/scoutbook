@@ -6,6 +6,7 @@ import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { HBAR_ASSET_ID } from "@x402/hedera";
 import { caip2, facilitatorUrl, hashscan, type Config } from "./config.js";
 import { listEvents, record, type DB, type TopicWriter } from "./ledger/index.js";
+import { topicMessages } from "./hedera.js";
 import { explain, mode, prices, type BooksState } from "./policy/books.js";
 import { readPage, verdict } from "./scanner/verdict.js";
 import type { Ranked } from "./scanner/rank.js";
@@ -61,6 +62,21 @@ export function buildApp(d: AppDeps) {
     );
   }
 
+  // The ledger shown to people is read back from the public HCS topic (the source of truth), newest first.
+  // Local-only rows (free-tier verdict counts, which are not published to save fees) are merged in.
+  let ledgerCache: { at: number; rows: unknown[] } | null = null;
+  async function publicLedger() {
+    if (ledgerCache && Date.now() - ledgerCache.at < 20_000) return ledgerCache.rows;
+    type M = { seq: number; at: string; id: string; ts: string; kind: string; amt: string; tok: string; cp: string | null; tx: string | null; memo: string };
+    const fromHcs = c.HCS_LEDGER_TOPIC_ID ? ((await topicMessages(c.HEDERA_NETWORK, c.HCS_LEDGER_TOPIC_ID, 40).catch(() => [])) as M[]) : [];
+    const rows = fromHcs.reverse().map((m) => ({ id: m.id, ts: m.ts, kind: m.kind, amountTinybar: m.amt, token: m.tok, counterparty: m.cp, txId: m.tx, memo: m.memo, hcsSeq: m.seq, txUrl: m.tx ? hashscan(c.HEDERA_NETWORK, "transaction", m.tx) : null }));
+    const seen = new Set(rows.map((r) => r.id));
+    const local = listEvents(d.db, 40).filter((e) => !seen.has(e.id)).map((e) => ({ ...e, txUrl: e.txId ? hashscan(c.HEDERA_NETWORK, "transaction", e.txId) : null }));
+    const merged = [...rows, ...local].sort((a, b) => (a.ts < b.ts ? 1 : -1)).slice(0, 30);
+    ledgerCache = { at: Date.now(), rows: merged };
+    return merged;
+  }
+
   app.get("/", (ctx) => ctx.html(dashboardHtml(c)));
 
   app.get("/api/state", async (ctx) => {
@@ -72,7 +88,7 @@ export function buildApp(d: AppDeps) {
       agent: { account: c.HEDERA_ACCOUNT_ID ?? null, network: c.HEDERA_NETWORK, ens: c.ENS_NAME, topic: c.HCS_LEDGER_TOPIC_ID ?? null, topicUrl: c.HCS_LEDGER_TOPIC_ID ? hashscan(c.HEDERA_NETWORK, "topic", c.HCS_LEDGER_TOPIC_ID) : null },
       books: s, booksError: err,
       mode: s ? mode(s) : null, prices: s ? prices(s) : null, summary: s ? explain(s) : null,
-      ledger: listEvents(d.db, 25).map((e) => ({ ...e, txUrl: e.txId ? hashscan(c.HEDERA_NETWORK, "transaction", e.txId) : null })),
+      ledger: await publicLedger(),
       health: d.health(),
       treasury: d.lastTreasury(),
       preview: f.items.slice(0, 5).map(({ title, url, score, why, deadline }) => ({ title, url, score, why, deadline })),

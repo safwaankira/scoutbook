@@ -66,7 +66,8 @@ async function load(){
     k("Mode",esc(s.mode)),
     k("Price per verdict (HBAR)",s.prices.verdictHbar)].join(""):k("Books","unavailable: "+esc(s.booksError));
   $("books").innerHTML=b?'<p style="margin:0 0 8px"><code>'+esc(s.summary)+'</code></p><p class="sub" style="font-size:13px;margin:0">Prices rise when busy or short on runway and never drop below cost. Spending stops at the daily cap or below $0.50. Every rule is in <a href="https://github.com/safwaankira/scoutbook/blob/main/src/policy/books.ts">src/policy/books.ts</a> with tests.</p>':"";
-  const t=s.treasury;
+  let t=s.treasury;
+  if(!t){const e=s.ledger.find(x=>x.kind==="swap"||(x.kind==="decision"&&x.memo.startsWith("treasury")));if(e)t={result:e.memo,txUrl:e.txUrl};}
   $("treasury").innerHTML=t?('<p style="margin:0">'+esc(t.result??t.note??"")+(t.reason?' <span class="bad">('+esc(t.reason)+')</span>':'')+'</p>'+(t.proposal?'<p class="sub" style="font-size:13px">Model proposed '+esc(t.proposal.direction)+' '+esc(t.proposal.amountHbar)+' HBAR: '+esc(t.proposal.reason)+'</p>':'')+(t.txUrl?'<a href="'+t.txUrl+'">swap on HashScan</a>':'')):'<p class="sub" style="margin:0">No treasury run yet.</p>';
   if(s.agent.topicUrl){$("topic").href=s.agent.topicUrl;$("topic").textContent="HCS topic "+s.agent.topic;}
   $("ledger").innerHTML=s.ledger.map(e=>'<tr><td>'+esc(e.ts.slice(5,16).replace("T"," "))+'</td><td><span class="tag '+e.kind+'">'+e.kind+'</span></td><td>'+esc(e.memo)+'</td><td class="num">'+(e.token==="HBAR"&&e.amountTinybar!=="0"?hb(e.amountTinybar)+" ℏ":"")+'</td><td>'+(e.txUrl?'<a href="'+e.txUrl+'">tx</a>':'')+(e.hcsSeq?' <code>#'+e.hcsSeq+'</code>':'')+'</td></tr>').join("")||'<tr><td colspan="5" class="sub">No events yet.</td></tr>';

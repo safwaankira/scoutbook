@@ -34,11 +34,16 @@ export function decide(raw: unknown, text: string): Omit<Verdict, "model"> {
   return { call, checks };
 }
 
+const strip = (html: string) =>
+  html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 12_000);
+
+/** Reads a contest page as text. Sites that block datacenter IPs are read through the r.jina.ai reader instead. */
 export async function readPage(url: string, f: typeof fetch = fetch): Promise<string> {
-  const r = await f(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; scoutbook/0.1)", accept: "text/html,*/*" }, signal: AbortSignal.timeout(15_000) });
-  if (!r.ok) throw new Error(`that page returned ${r.status}`);
-  const html = await r.text();
-  return html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 12_000);
+  const direct = await f(url, { headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", accept: "text/html,*/*" }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  if (direct?.ok) return strip(await direct.text());
+  const viaReader = await f(`https://r.jina.ai/${url}`, { headers: { accept: "text/plain" }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  if (viaReader?.ok) return (await viaReader.text()).replace(/\s+/g, " ").trim().slice(0, 12_000);
+  throw new Error(`that page returned ${direct?.status ?? "no answer"}; paste the rules text instead`);
 }
 
 export async function verdict(text: string, opts: { apiKey?: string; model: string; f?: typeof fetch }): Promise<Verdict> {
