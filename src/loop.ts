@@ -7,8 +7,9 @@ import { liveBooks } from "./state.js";
 import { devpost, githubBounties } from "./scanner/sources.js";
 import { rank, type Ranked } from "./scanner/rank.js";
 import { probes, runChecks, type Checks } from "./health/index.js";
-import { modelProposal, quote, swapHbarToUsdc } from "./treasury/index.js";
-import { approveSwap } from "./policy/books.js";
+import { extractPrice, modelProposal, quote, swapHbarToUsdc } from "./treasury/index.js";
+import { approveSwap, pricesAgree } from "./policy/books.js";
+import { buyInput, parseSellers } from "./buyer/index.js";
 
 export type Feed = { items: Ranked[]; at: string | null; errors: string[] };
 
@@ -33,11 +34,23 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
       lastTreasury = { at: new Date().toISOString(), note: "treasury runs on mainnet only (SaucerSwap)" };
       return lastTreasury;
     }
-    const s = await books();
+    let s = await books();
     const q = await quote(client, 1).catch(() => 0n);
     const usdcPerHbar = Number(q) / 1e6;
+    // Input the agent pays for: a verified HBAR/USD price from another agent, cross-checked against SaucerSwap.
+    let oracle: number | null = null;
+    const bought = await buyInput(c, parseSellers(c.PRICE_ORACLE), { db, topic, books });
+    if (bought.ok) oracle = extractPrice(bought.data);
+    if (oracle && !pricesAgree(oracle, usdcPerHbar)) {
+      const memo = `treasury HOLD: paid oracle $${oracle.toFixed(5)} vs SaucerSwap $${usdcPerHbar.toFixed(5)} disagree by more than 3%`;
+      await record({ kind: "decision", memo }, deps);
+      lastTreasury = { at: new Date().toISOString(), result: "hold", reason: memo, oracleUsdPerHbar: oracle, quoteUsdcPerHbar: usdcPerHbar };
+      kvSet(db, "treasury", JSON.stringify(lastTreasury));
+      return lastTreasury;
+    }
+    if (oracle) s = { ...s, hbarUsd: oracle };
     const p = await modelProposal(s, usdcPerHbar, { apiKey: c.DEEPSEEK_API_KEY, model: c.DEEPSEEK_MODEL });
-    let outcome: Record<string, unknown> = { at: new Date().toISOString(), proposal: p, quoteUsdcPerHbar: usdcPerHbar };
+    let outcome: Record<string, unknown> = { at: new Date().toISOString(), proposal: p, quoteUsdcPerHbar: usdcPerHbar, oracleUsdPerHbar: oracle, oracleSource: bought.ok ? bought.seller : "none (mirror rate)" };
     if (p.direction === "HOLD") {
       await record({ kind: "decision", memo: `treasury HOLD: ${p.reason}` }, deps);
       outcome = { ...outcome, result: "hold" };

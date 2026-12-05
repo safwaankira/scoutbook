@@ -57,3 +57,23 @@ describe("approveSwap", () => {
 describe("explain", () => {
   it("includes mode and prices", () => expect(B.explain(s())).toMatch(/^mode=normal .*price=0.05\/0.02/));
 });
+
+import { approveUsdcSpend, pricesAgree, DAILY_USDC_INPUT_CAP } from "../src/policy/books.js";
+import { extractPrice } from "../src/treasury/index.js";
+describe("paid oracle guardrails", () => {
+  it("agrees within 3%, refuses beyond", () => {
+    expect(pricesAgree(0.0444, 0.0450)).toBe(true);
+    expect(pricesAgree(0.0444, 0.0500)).toBe(false);
+    expect(pricesAgree(0, 0.05)).toBe(false);
+  });
+  it("caps USDC inputs per day and by balance", () => {
+    const s = { hbarBalance: 30, usdcBalance: 0.2, hbarUsd: 0.044, revenue24hHbar: 0, cost24hHbar: 1, requests24h: 0, spentTodayHbar: 0, totalSpentHbar: 0, spendCapTotalHbar: 20, swapsToday: 0 };
+    expect(approveUsdcSpend(s, { amountUsdc: 0.005, spentTodayUsdc: 0 }).ok).toBe(true);
+    expect(approveUsdcSpend(s, { amountUsdc: 0.005, spentTodayUsdc: DAILY_USDC_INPUT_CAP }).ok).toBe(false);
+    expect(approveUsdcSpend({ ...s, usdcBalance: 0.001 }, { amountUsdc: 0.005, spentTodayUsdc: 0 }).ok).toBe(false);
+  });
+  it("finds the price in nested oracle JSON", () => {
+    expect(extractPrice({ pair: "HBAR-USDC", result: { median: "0.0443" } })).toBeCloseTo(0.0443);
+    expect(extractPrice({ nothing: 1 })).toBeNull();
+  });
+});

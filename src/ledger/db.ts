@@ -70,6 +70,12 @@ export function totals(db: DB, sinceIso: string): { earnedTinybar: string; spent
   return { earnedTinybar: earned.toString(), spentTinybar: spent.toString(), earnCount };
 }
 
+/** USDC spent since a time, in micro-USDC (6 decimals). */
+export function usdcSpent(db: DB, sinceIso: string): bigint {
+  const rows = db.prepare(`SELECT amount_tinybar FROM events WHERE ts >= ? AND token = 'USDC' AND kind = 'spend'`).all(sinceIso) as { amount_tinybar: string }[];
+  return rows.reduce((a, r) => a + BigInt(r.amount_tinybar), 0n);
+}
+
 export function countKind(db: DB, kind: Kind, sinceIso: string, memoLike?: string): number {
   const row = memoLike
     ? db.prepare(`SELECT COUNT(*) n FROM events WHERE kind = ? AND ts >= ? AND memo LIKE ?`).get(kind, sinceIso, memoLike)

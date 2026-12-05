@@ -90,3 +90,18 @@ export async function swapHbarToUsdc(client: Client, s: BooksState, p: SwapPropo
   await tx.getReceipt(client);
   return { txId: tx.transactionId.toString(), minOut };
 }
+
+/** Pulls a USD-per-HBAR number out of an oracle's JSON (field names vary by seller). */
+export function extractPrice(data: unknown): number | null {
+  const keys = ["price", "median", "value", "usd", "rate", "mid"];
+  const seen: unknown[] = [data];
+  while (seen.length) {
+    const v = seen.shift();
+    if (!v || typeof v !== "object") continue;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (keys.includes(k.toLowerCase())) { const n = Number(x); if (n > 0 && n < 100) return n; }
+      if (x && typeof x === "object") seen.push(x);
+    }
+  }
+  return null;
+}

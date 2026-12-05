@@ -20,6 +20,8 @@ const schema = z.object({
   DB_PATH: z.string().default("scoutbook.db"),
   SPEND_CAP_HBAR_TOTAL: num(20),
   SELLERS: z.string().default(""),
+  // paid HBAR/USD oracle the treasury buys before each decision (same format as SELLERS)
+  PRICE_ORACLE: z.string().default("vouch|GET|https://usevouch.fly.dev/v1/price?pair=HBAR-USDC|0.01|USDC"),
   ENS_NAME: z.string().default("scoutbook.eth"),
   SEPOLIA_RPC_URL: z.string().default("https://ethereum-sepolia-rpc.publicnode.com"),
   ERC8004_REGISTRY: optionalStr,

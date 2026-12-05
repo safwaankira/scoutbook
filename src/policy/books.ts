@@ -62,6 +62,25 @@ export function prices(s: BooksState): { verdictHbar: number; feedHbar: number }
   return { verdictHbar: adjust(BASE_PRICE_VERDICT_HBAR), feedHbar: adjust(BASE_PRICE_FEED_HBAR) };
 }
 
+/** USDC inputs (e.g. a paid price oracle) have their own hard daily cap, in USDC. */
+export const DAILY_USDC_INPUT_CAP = 0.05;
+/** The treasury will not swap when the paid oracle and the DEX disagree by more than this. */
+export const MAX_PRICE_DIVERGENCE_BPS = 300;
+
+export function approveUsdcSpend(s: BooksState, req: { amountUsdc: number; spentTodayUsdc: number }): Decision {
+  if (!(req.amountUsdc > 0)) return { ok: false, reason: "bad amount" };
+  if (mode(s) === "shutdown") return { ok: false, reason: "shutdown" };
+  if (req.spentTodayUsdc + req.amountUsdc > DAILY_USDC_INPUT_CAP) return { ok: false, reason: "daily USDC cap" };
+  if (req.amountUsdc > s.usdcBalance) return { ok: false, reason: "not enough USDC" };
+  return { ok: true };
+}
+
+/** Oracle vs DEX: true when the two prices agree closely enough to trade on. */
+export function pricesAgree(oracleUsdPerHbar: number, dexUsdcPerHbar: number): boolean {
+  if (!(oracleUsdPerHbar > 0) || !(dexUsdcPerHbar > 0)) return false;
+  return (Math.abs(oracleUsdPerHbar - dexUsdcPerHbar) / oracleUsdPerHbar) * 10_000 <= MAX_PRICE_DIVERGENCE_BPS;
+}
+
 export function approveSpend(s: BooksState, req: { amountHbar: number; purpose: string; payee: string }): Decision {
   const m = mode(s);
   if (!(req.amountHbar > 0)) return { ok: false, reason: "bad amount" };
