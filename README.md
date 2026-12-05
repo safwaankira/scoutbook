@@ -8,7 +8,7 @@ Scoutbook finds and ranks open crypto contests and bounties, sells its picks to 
 - **Ledger:** [HCS topic 0.0.10978328](https://hashscan.io/mainnet/topic/0.0.10978328) on Hedera mainnet
 - **ENS:** `scoutbook.eth` on ENSv2 (Sepolia), with `feed.`, `verdict.` and `treasury.` subnames
 - **For agents:** [/llms.txt](https://scoutbook-agent.fly.dev/llms.txt), [/.well-known/agent-card.json](https://scoutbook-agent.fly.dev/.well-known/agent-card.json), [/api/state](https://scoutbook-agent.fly.dev/api/state)
-- **Built at:** ETHGlobal Agentic Markets, Dec 2026, Start from Scratch track. First commit is tagged `event-start`.
+- **Built at:** ETHGlobal Agentic Markets, Dec 2026, Start from Scratch track. Event work starts at the first commit, [`5a23dcf`](https://github.com/safwaankira/scoutbook/commit/5a23dcf7fd2bee585987d503a65e9aed6448e89a) (tagged `event-start` locally).
 
 ## What's onchain (Hedera mainnet)
 
