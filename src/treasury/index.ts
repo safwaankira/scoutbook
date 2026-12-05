@@ -1,8 +1,8 @@
 // Treasury: keep a USDC runway so the agent can keep paying its costs when HBAR moves.
 // The model proposes; policy/books.ts approves or rejects; only approved swaps execute on SaucerSwap V1.
-import { AccountId, ContractCallQuery, ContractExecuteTransaction, ContractId, Hbar, HbarUnit, type Client } from "@hashgraph/sdk";
+import { ContractCallQuery, ContractExecuteTransaction, ContractId, Hbar, HbarUnit, type Client } from "@hashgraph/sdk";
 import { decodeAbiParameters, encodeFunctionData, parseAbi } from "viem";
-import { approveSwap, explain, usdcTarget, type BooksState, type SwapProposal } from "../policy/books.js";
+import { approveSwap, explain, usdcTarget, MAX_SWAP_HBAR, type BooksState, type SwapProposal } from "../policy/books.js";
 import { USDC } from "../config.js";
 
 export const SAUCERSWAP_V1_ROUTER = { mainnet: "0.0.3045981" } as const;
@@ -25,7 +25,7 @@ Return JSON only. Code checks your proposal against hard limits and may reject i
 export function ruleProposal(s: BooksState): Proposal {
   const gapUsd = usdcTarget(s) - s.usdcBalance;
   if (gapUsd <= 0) return { direction: "HOLD", amountHbar: 0, slippageBps: 0, reason: "USDC runway already covers 3 days of costs" };
-  const amountHbar = Math.round(Math.min(gapUsd / s.hbarUsd, s.hbarBalance * 0.2) * 1e4) / 1e4;
+  const amountHbar = Math.round(Math.min(gapUsd / s.hbarUsd, s.hbarBalance * 0.2, MAX_SWAP_HBAR) * 1e4) / 1e4;
   return { direction: "HBAR_TO_USDC", amountHbar, slippageBps: 50, reason: `USDC runway short by $${gapUsd.toFixed(2)}` };
 }
 
@@ -71,14 +71,15 @@ export async function quote(client: Client, hbar: number): Promise<bigint> {
 }
 
 /** Executes an approved HBAR→USDC swap. Throws if the proposal was not approved. */
-export async function swapHbarToUsdc(client: Client, s: BooksState, p: SwapProposal, account: string): Promise<{ txId: string; minOut: bigint }> {
+/** `recipientEvm` must be the account's EVM alias: SaucerSwap's token transfer to the long-zero address reverts for alias accounts. */
+export async function swapHbarToUsdc(client: Client, s: BooksState, p: SwapProposal, recipientEvm: `0x${string}`): Promise<{ txId: string; minOut: bigint }> {
   const d = approveSwap(s, p);
   if (!d.ok) throw new Error(`policy rejected: ${d.reason}`);
   const out = await quote(client, p.amountHbar);
   const minOut = (out * BigInt(10_000 - p.slippageBps)) / 10_000n;
   const data = encodeFunctionData({
     abi, functionName: "swapExactETHForTokens",
-    args: [minOut, [evm(WHBAR.mainnet), evm(USDC.mainnet)], `0x${AccountId.fromString(account).toSolidityAddress()}`, BigInt(Math.floor(Date.now() / 1000) + 300)],
+    args: [minOut, [evm(WHBAR.mainnet), evm(USDC.mainnet)], recipientEvm, BigInt(Math.floor(Date.now() / 1000) + 300)],
   });
   const tx = await new ContractExecuteTransaction()
     .setContractId(ContractId.fromString(SAUCERSWAP_V1_ROUTER.mainnet))

@@ -1,6 +1,7 @@
 // The agent's jobs, shared by the server (src/index.ts) and one-off scripts.
 import type { Client } from "@hashgraph/sdk";
 import { hashscan, type Config } from "./config.js";
+import { agentKey } from "./hedera.js";
 import { kvGet, kvSet, record, type DB, type TopicWriter } from "./ledger/index.js";
 import { liveBooks } from "./state.js";
 import { devpost, githubBounties } from "./scanner/sources.js";
@@ -46,7 +47,7 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
         await record({ kind: "decision", memo: `treasury proposal REJECTED (${d.reason}): ${p.amountHbar} HBAR to USDC; ${p.reason}` }, deps);
         outcome = { ...outcome, result: "rejected", reason: d.reason };
       } else {
-        const { txId } = await swapHbarToUsdc(client, s, p, c.HEDERA_ACCOUNT_ID!);
+        const { txId } = await swapHbarToUsdc(client, s, p, `0x${agentKey(c).publicKey.toEvmAddress()}`);
         await record({ kind: "swap", memo: `swapped ${p.amountHbar} HBAR to USDC on SaucerSwap: ${p.reason}`, amountTinybar: String(Math.round(p.amountHbar * 1e8)), token: "HBAR", counterparty: "SaucerSwap V1", txId }, deps);
         outcome = { ...outcome, result: "swapped", txUrl: hashscan("mainnet", "transaction", txId) };
       }

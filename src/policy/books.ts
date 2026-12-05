@@ -16,6 +16,7 @@ export const MAX_SWAP_SHARE = 0.25;
 export const MAX_SWAPS_PER_DAY = 2;
 export const MAX_SLIPPAGE_BPS = 100;
 export const USDC_RUNWAY_TARGET_DAYS = 3;
+export const MIN_USDC_RUNWAY_USD = 0.15; // keep at least this much in USDC even before costs build up
 
 export type Mode = "normal" | "frugal" | "shutdown";
 
@@ -72,7 +73,7 @@ export function approveSpend(s: BooksState, req: { amountHbar: number; purpose: 
 
 export type SwapProposal = { direction: "HBAR_TO_USDC" | "USDC_TO_HBAR"; amountHbar: number; slippageBps: number };
 
-export const usdcTarget = (s: BooksState) => USDC_RUNWAY_TARGET_DAYS * s.cost24hHbar * s.hbarUsd;
+export const usdcTarget = (s: BooksState) => Math.max(USDC_RUNWAY_TARGET_DAYS * s.cost24hHbar * s.hbarUsd, MIN_USDC_RUNWAY_USD);
 
 export function approveSwap(s: BooksState, p: SwapProposal): Decision {
   if (mode(s) === "shutdown") return { ok: false, reason: "shutdown" };

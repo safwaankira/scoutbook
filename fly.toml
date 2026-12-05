@@ -1,5 +1,5 @@
 # One small always-on machine (~$2/month) plus a 1 GB volume for the SQLite ledger copy.
-app = "scoutbook"
+app = "scoutbook-agent"
 primary_region = "sin"
 
 [build]

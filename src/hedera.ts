@@ -92,3 +92,18 @@ export async function topicMessages(net: "testnet" | "mainnet", topicId: string,
   }
   return out;
 }
+
+/** Network fees the account paid in the last `hours` (HBAR), from the Mirror Node. */
+export async function feesPaid(net: "testnet" | "mainnet", account: string, hours = 24, f: typeof fetch = fetch): Promise<number> {
+  const since = (Date.now() / 1000 - hours * 3600).toFixed(0);
+  let url: string | null = `${mirrorBase(net)}/api/v1/transactions?account.id=${account}&timestamp=gt:${since}&limit=100&order=desc`;
+  let tinybar = 0;
+  for (let page = 0; url && page < 5; page++) {
+    const r = await f(url);
+    if (!r.ok) break;
+    const j = (await r.json()) as { transactions: { transaction_id: string; charged_tx_fee: number }[]; links: { next: string | null } };
+    for (const t of j.transactions) if (t.transaction_id.startsWith(`${account}-`)) tinybar += t.charged_tx_fee;
+    url = j.links.next ? `${mirrorBase(net)}${j.links.next}` : null;
+  }
+  return tinybar / 1e8;
+}

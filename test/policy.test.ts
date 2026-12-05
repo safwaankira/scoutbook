@@ -49,6 +49,7 @@ describe("approveSwap", () => {
   it("rejects high slippage", () => expect(B.approveSwap(short, { ...p, slippageBps: 150 })).toEqual({ ok: false, reason: "slippage" }));
   it("rejects more than 25% of HBAR", () => expect(B.approveSwap({ ...short, hbarBalance: 6 }, p)).toEqual({ ok: false, reason: "share" }));
   it("rejects when the target is met", () => expect(B.approveSwap(s({ usdcBalance: 5, cost24hHbar: 2 }), p)).toEqual({ ok: false, reason: "target met" }));
+  it("keeps a minimum USDC runway before costs exist", () => expect(B.usdcTarget(s({ cost24hHbar: 0 }))).toBe(B.MIN_USDC_RUNWAY_USD));
   it("rejects USDC→HBAR that dips below target", () => expect(B.approveSwap(s({ usdcBalance: 1.3, cost24hHbar: 2 }), { ...p, direction: "USDC_TO_HBAR" })).toEqual({ ok: false, reason: "below target" }));
   it("rejects a zero amount", () => expect(B.approveSwap(short, { ...p, amountHbar: 0 })).toEqual({ ok: false, reason: "bad amount" }));
 });

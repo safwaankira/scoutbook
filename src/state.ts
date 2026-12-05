@@ -1,6 +1,6 @@
 import type { Client } from "@hashgraph/sdk";
 import type { Config } from "./config.js";
-import { balances, hbarUsd } from "./hedera.js";
+import { balances, feesPaid, hbarUsd } from "./hedera.js";
 import { countKind, totals, type DB } from "./ledger/index.js";
 import type { BooksState } from "./policy/books.js";
 
@@ -33,6 +33,12 @@ export function booksFromLedger(
 
 /** Live books: balances from the network, everything else from the ledger. */
 export async function liveBooks(c: Config, client: Client, db: DB): Promise<BooksState> {
-  const [b, px] = await Promise.all([balances(client, c.HEDERA_ACCOUNT_ID!, c.HEDERA_NETWORK), hbarUsd(c.HEDERA_NETWORK)]);
-  return booksFromLedger(db, { hbar: b.hbar, usdc: b.usdc, hbarUsd: px }, c.SPEND_CAP_HBAR_TOTAL);
+  const [b, px, fees] = await Promise.all([
+    balances(client, c.HEDERA_ACCOUNT_ID!, c.HEDERA_NETWORK),
+    hbarUsd(c.HEDERA_NETWORK),
+    feesPaid(c.HEDERA_NETWORK, c.HEDERA_ACCOUNT_ID!).catch(() => 0),
+  ]);
+  const books = booksFromLedger(db, { hbar: b.hbar, usdc: b.usdc, hbarUsd: px }, c.SPEND_CAP_HBAR_TOTAL);
+  // network fees are real costs too: they count toward runway and the price floor, not the spend caps
+  return { ...books, cost24hHbar: books.cost24hHbar + fees };
 }
