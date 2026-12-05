@@ -35,10 +35,11 @@ export async function buyInput(
       break; // a books rejection applies to every seller
     }
     const cap = String(Math.round(s.maxHbar * 1e8));
+    let offered: string | null = null; // the seller's asked amount we agreed to pay
     const client = x402Client.fromConfig({
       schemes: [{ network: "hedera:*", client: new ExactHederaScheme(signer) }],
       // never pay more than the per-seller cap, whatever the seller asks; HBAR only
-      policies: [(_v, reqs) => reqs.filter((r) => r.asset === "0.0.0" && BigInt(r.amount) <= BigInt(cap))],
+      policies: [(_v, reqs) => { const ok = reqs.filter((r) => r.asset === "0.0.0" && BigInt(r.amount) <= BigInt(cap)); offered = ok[0]?.amount ?? null; return ok; }],
       spendControls: { maxAmountPerPayment: false, allowedAssets: [{ network: caip2(c), asset: "0.0.0", maxAmountPerPayment: cap }] },
     });
     const pay = wrapFetchWithPayment(deps.f ?? fetch, client);
@@ -47,7 +48,7 @@ export async function buyInput(
       if (!res.ok) { tried.push({ seller: s.name, reason: `status ${res.status}` }); continue; }
       const settle = new x402HTTPClient(client).getPaymentSettleResponse((n) => res.headers.get(n));
       const data = await res.json().catch(() => null);
-      const amount = settle?.amount ?? null;
+      const amount = (settle as { amount?: string } | null)?.amount ?? offered;
       const paidHbar = amount ? Number(amount) / 1e8 : s.maxHbar;
       await record({ kind: "spend", memo: `bought input from ${s.name}`, amountTinybar: String(Math.round(paidHbar * 1e8)), token: "HBAR", counterparty: s.url, txId: settle?.transaction ?? null }, deps);
       return { ok: true, seller: s.name, data, txId: settle?.transaction ?? null, paidHbar };
