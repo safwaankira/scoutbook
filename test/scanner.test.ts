@@ -77,3 +77,36 @@ describe("grounding and scope", () => {
     expect(isCrypto({ ...base, title: "AWS MSP AI Hackathon", tags: ["Machine Learning/AI"] })).toBe(false);
   });
 });
+
+import { devpost, superteam, worthListing, MAX_PER_REPO } from "../src/scanner/sources.js";
+describe("feed sources", () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  const h = (id: number) => ({ id, title: `Web3 hack ${id}`, url: `https://d/${id}`, prize_amount: "$1,000", submission_period_dates: "Nov 1 - Dec 31, 2026", registrations_count: 10, themes: [{ name: "Blockchain" }], open_state: "open", time_left_to_submission: "" });
+  it("devpost pages until every open hackathon is read", async () => {
+    const pages: Record<number, unknown[]> = { 1: [h(1), h(2)], 2: [h(3)], 3: [] };
+    const f = (async (u: string) => json({ hackathons: pages[Number(new URL(u).searchParams.get("page"))] ?? [], meta: { total_count: 3 } })) as unknown as typeof fetch;
+    const r = await devpost(f);
+    expect(r.items.map((i) => i.id)).toEqual(["devpost:1", "devpost:2", "devpost:3"]);
+  });
+  it("superteam keeps open bounties and prices stablecoin rewards in USD", async () => {
+    const f = (async () => json([
+      { id: "a", slug: "build-x", title: "Build X", type: "bounty", rewardAmount: 500, token: "USDC", deadline: "2026-12-24T00:00:00Z", status: "OPEN", isWinnersAnnounced: false, _count: { Submission: 34 }, sponsor: { name: "S" } },
+      { id: "b", slug: "old", title: "Old", type: "bounty", rewardAmount: 500, token: "USDC", deadline: null, status: "CLOSED", isWinnersAnnounced: true },
+      { id: "c", slug: "sol", title: "Paid in SOL", type: "bounty", rewardAmount: 5, token: "SOL", deadline: null, status: "OPEN", isWinnersAnnounced: false },
+    ])) as unknown as typeof fetch;
+    const r = await superteam(f);
+    expect(r.items.map((i) => i.url)).toEqual(["https://earn.superteam.fun/listing/build-x", "https://earn.superteam.fun/listing/sol"]);
+    expect(r.items[0]).toMatchObject({ prizeUsd: 500, participants: 34, deadline: "2026-12-24" });
+    expect(r.items[1].prizeUsd).toBeNull();
+  });
+  it("one repository can't fill the feed", () => {
+    const gh = (n: number, repo = "farm/bounties") => ({ id: `g${n}`, source: "github" as const, title: `[Bounty] $100 solana fix ${n}`, url: `https://github.com/${repo}/issues/${n}`, prizeUsd: 100, deadline: null, participants: 1, tags: [], summary: "" });
+    const out = worthListing([gh(1), gh(2), gh(3), gh(4), gh(5), gh(6, "other/repo")]);
+    expect(out.filter((i) => i.url.includes("farm/")).length).toBe(MAX_PER_REPO);
+    expect(out.some((i) => i.url.includes("other/repo"))).toBe(true);
+  });
+  it("drops small, test and non-crypto GitHub bounties", () => {
+    const gh = (o: object) => ({ id: "g", source: "github" as const, title: "[Bounty] solana fix", url: "https://github.com/a/b/issues/1", prizeUsd: 100, deadline: null, participants: 1, tags: [], summary: "", ...o });
+    expect(worthListing([gh({ prizeUsd: 20 }), gh({ title: "test bounty solana" }), gh({ title: "[Bounty] css fix" })])).toEqual([]);
+  });
+});

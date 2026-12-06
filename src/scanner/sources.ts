@@ -2,7 +2,7 @@
 
 export interface Contest {
   id: string;
-  source: "devpost" | "github";
+  source: "devpost" | "github" | "superteam";
   title: string;
   url: string;
   prizeUsd: number | null;
@@ -26,31 +26,88 @@ const money = (s: string): number | null => {
   return m[2] ? n * 1000 : n;
 };
 
-export async function devpost(f: typeof fetch = fetch): Promise<SourceResult> {
+type DevpostHackathon = { id: number; title: string; url: string; prize_amount: string; submission_period_dates: string; registrations_count: number; themes: { name: string }[]; open_state: string; time_left_to_submission: string };
+
+/** All open Devpost hackathons. The API returns 9 a page whatever per_page says, so page until done (max 12 pages). */
+export async function devpost(f: typeof fetch = fetch, maxPages = 12): Promise<SourceResult> {
+  const all: DevpostHackathon[] = [];
+  const seen = new Set<number>();
   try {
-    const r = await f("https://devpost.com/api/hackathons?status[]=open&order_by=deadline&per_page=40", {
-      headers: { "user-agent": "scoutbook/0.1 (+https://github.com/safwaankira/scoutbook)" },
-    });
-    if (!r.ok) return { items: [], error: `devpost ${r.status}` };
-    const j = (await r.json()) as {
-      hackathons: { id: number; title: string; url: string; prize_amount: string; submission_period_dates: string; registrations_count: number; themes: { name: string }[]; open_state: string; time_left_to_submission: string }[];
-    };
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await f(`https://devpost.com/api/hackathons?status[]=open&order_by=deadline&page=${page}`, {
+        headers: { "user-agent": "scoutbook/0.1 (+https://github.com/safwaankira/scoutbook)" },
+      });
+      if (!r.ok) { if (page === 1) return { items: [], error: `devpost ${r.status}` }; break; }
+      const j = (await r.json()) as { hackathons: DevpostHackathon[]; meta?: { total_count?: number } };
+      const fresh = (j.hackathons ?? []).filter((h) => !seen.has(h.id));
+      fresh.forEach((h) => { seen.add(h.id); all.push(h); });
+      if (!fresh.length || all.length >= (j.meta?.total_count ?? Infinity)) break;
+    }
+  } catch (e) {
+    if (!all.length) return { items: [], error: `devpost ${(e as Error).message}` };
+  }
+  return {
+    items: all.map((h) => ({
+      id: `devpost:${h.id}`,
+      source: "devpost" as const,
+      title: h.title,
+      url: h.url,
+      prizeUsd: money(h.prize_amount ?? ""),
+      deadline: parseDevpostEnd(h.submission_period_dates),
+      participants: h.registrations_count ?? null,
+      tags: (h.themes ?? []).map((t) => t.name),
+      summary: `${h.time_left_to_submission ?? ""} · ${h.submission_period_dates ?? ""}`.trim(),
+    })),
+  };
+}
+
+const STABLES = new Set(["USDC", "USDT", "USDG", "PYUSD"]);
+
+/** Open bounties on Superteam Earn (Solana ecosystem; prizes paid in crypto). */
+export async function superteam(f: typeof fetch = fetch): Promise<SourceResult> {
+  try {
+    const r = await f("https://earn.superteam.fun/api/listings?type=bounty&take=100", { headers: { "user-agent": "scoutbook/0.1 (+https://github.com/safwaankira/scoutbook)" } });
+    if (!r.ok) return { items: [], error: `superteam ${r.status}` };
+    const j = (await r.json()) as { id: string; slug: string; title: string; type: string; rewardAmount: number | null; token: string; deadline: string | null; status: string; isWinnersAnnounced: boolean; _count?: { Submission?: number }; sponsor?: { name?: string } }[];
     return {
-      items: j.hackathons.map((h) => ({
-        id: `devpost:${h.id}`,
-        source: "devpost" as const,
-        title: h.title,
-        url: h.url,
-        prizeUsd: money(h.prize_amount ?? ""),
-        deadline: parseDevpostEnd(h.submission_period_dates),
-        participants: h.registrations_count ?? null,
-        tags: (h.themes ?? []).map((t) => t.name),
-        summary: `${h.time_left_to_submission ?? ""} · ${h.submission_period_dates ?? ""}`.trim(),
-      })),
+      items: (Array.isArray(j) ? j : [])
+        .filter((x) => x.status === "OPEN" && !x.isWinnersAnnounced)
+        .map((x) => ({
+          id: `superteam:${x.id}`,
+          source: "superteam" as const,
+          title: x.title,
+          url: `https://earn.superteam.fun/listing/${x.slug}`,
+          prizeUsd: x.rewardAmount && STABLES.has(x.token) ? x.rewardAmount : null,
+          deadline: x.deadline ? x.deadline.slice(0, 10) : null,
+          participants: x._count?.Submission ?? null,
+          tags: ["solana", "superteam", x.type, x.token],
+          summary: `${x.sponsor?.name ?? "Superteam"} · ${x.rewardAmount ?? "?"} ${x.token}`,
+        })),
     };
   } catch (e) {
-    return { items: [], error: `devpost ${(e as Error).message}` };
+    return { items: [], error: `superteam ${(e as Error).message}` };
   }
+}
+
+const repoOf = (url: string) => url.match(/github\.com\/([^/]+\/[^/]+)/)?.[1]?.toLowerCase() ?? url;
+export const MAX_PER_REPO = 3;
+
+/**
+ * What goes in the paid feed: crypto only; GitHub bounties need a stated prize of at least $50,
+ * no "test bounty" titles, and at most MAX_PER_REPO per repository so one bounty farm can't fill the feed.
+ * Expects items already ranked best first.
+ */
+export function worthListing<T extends Contest>(items: T[]): T[] {
+  const perRepo = new Map<string, number>();
+  return items.filter((i) => {
+    if (!isCrypto(i)) return false;
+    if (i.source !== "github") return true;
+    if ((i.prizeUsd ?? 0) < 50 || /test bounty/i.test(i.title)) return false;
+    const r = repoOf(i.url);
+    const n = perRepo.get(r) ?? 0;
+    perRepo.set(r, n + 1);
+    return n < MAX_PER_REPO;
+  });
 }
 
 /** "Nov 20 - Dec 31, 2026" → "2026-12-31" */

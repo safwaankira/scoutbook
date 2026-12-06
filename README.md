@@ -47,14 +47,14 @@ The model reads; code decides.
 | Decision | Model's part | Code's part (file) |
 |---|---|---|
 | Enter or skip a contest | Quotes evidence from the page for six rules | A pass or fail needs a quote found in the page, otherwise it becomes unknown; any grounded fail on open, eligible or prize means SKIP; four passes means ENTER ([src/scanner/verdict.ts](src/scanner/verdict.ts)) |
-| Ranking the feed | None | Crypto contests only (chain or crypto topic in the title, themes or summary, [src/scanner/sources.ts](src/scanner/sources.ts) `isCrypto`), then prize, time left, prize per entrant ([src/scanner/rank.ts](src/scanner/rank.ts)) |
+| Ranking the feed | None | Sources: every open Devpost hackathon (paged), Superteam Earn bounties, GitHub bounty issues. Crypto contests only; GitHub bounties need a stated prize of $50+ and at most 3 come from one repository, so a bounty farm can't fill the feed ([src/scanner/sources.ts](src/scanner/sources.ts) `worthListing`). Then prize, time left, prize per entrant ([src/scanner/rank.ts](src/scanner/rank.ts)) |
 | Prices | None | Verdict 0.25 HBAR or 0.01 USDC, feed 0.05 HBAR or 0.003 USDC; ×1.5 when busy, ×1.25 when runway is short, never below 1.2× the marginal cost of that call (a verdict buys ~0.12 HBAR of inference), capped at 1 HBAR ([src/policy/books.ts](src/policy/books.ts)) |
 | Buying inputs | None | HBAR: daily cap 2 HBAR (0.5 when frugal, 0 in shutdown), total cap 20 HBAR. USDC: 0.05 USDC a day and never more than the balance. Per-seller price cap enforced in the x402 client; the next seller is hired when one fails ([src/buyer/index.ts](src/buyer/index.ts)) |
 | Inference for paid verdicts | Answers the verdict prompt | Bought per call from Rhizo over x402 (max 0.25 HBAR); if the books refuse or Rhizo is down, DeepSeek is called directly and the verdict says so ([src/buyer/inference.ts](src/buyer/inference.ts)) |
 | Treasury | Proposes HOLD or an HBAR→USDC amount, citing the code-computed facts | Buys a price from Vouch first and holds if it disagrees with SaucerSwap by more than 3%; max 5 HBAR and 25% of balance per swap, 2 swaps a day, slippage ≤1%, only toward a 3-day USDC runway; every proposal, approved or rejected, is logged with the real balances ([src/policy/books.ts](src/policy/books.ts), [src/treasury/index.ts](src/treasury/index.ts), [src/loop.ts](src/loop.ts)) |
 | Shutdown | None | Below $0.50 total or at the 20 HBAR lifetime cap, all spending stops; selling continues |
 
-Every rule has a test in [test/](test/) (68 tests, `npm test`).
+Every rule has a test in [test/](test/) (72 tests, `npm test`).
 
 ## Economic model
 

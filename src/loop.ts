@@ -4,7 +4,7 @@ import { hashscan, type Config } from "./config.js";
 import { agentKey } from "./hedera.js";
 import { kvGet, kvSet, record, type DB, type TopicWriter } from "./ledger/index.js";
 import { liveBooks } from "./state.js";
-import { devpost, githubBounties, isCrypto } from "./scanner/sources.js";
+import { devpost, githubBounties, isCrypto, superteam, worthListing } from "./scanner/sources.js";
 import { rank, type Ranked } from "./scanner/rank.js";
 import { probes, runChecks, type Checks } from "./health/index.js";
 import { extractPrice, factLine, modelProposal, quote, swapHbarToUsdc } from "./treasury/index.js";
@@ -22,10 +22,10 @@ export function agentJobs(c: Config, client: Client, db: DB, topic?: TopicWriter
   let lastTreasury: unknown = JSON.parse(kvGet(db, "treasury") ?? "null");
 
   async function scan() {
-    const [a, b] = await Promise.all([devpost(), githubBounties(c.GITHUB_TOKEN)]);
-    const errors = [a.error, b.error].filter(Boolean) as string[];
-    // crypto only, and worth a paid call: GitHub bounties need a stated prize of at least $50
-    const items = rank([...a.items, ...b.items].filter((i) => isCrypto(i) && (i.source !== "github" || ((i.prizeUsd ?? 0) >= 50 && !/test bounty/i.test(i.title)))));
+    const results = await Promise.all([devpost(), githubBounties(c.GITHUB_TOKEN), superteam()]);
+    const errors = results.map((r) => r.error).filter(Boolean) as string[];
+    // crypto only and worth a paid call (rules in worthListing), ranked best first
+    const items = worthListing(rank(results.flatMap((r) => r.items)));
     feed = items.length ? { items, at: new Date().toISOString(), errors } : { ...feed, items: feed.items.filter(isCrypto), errors };
     kvSet(db, "feed", JSON.stringify(feed));
     console.log(`scan: ${items.length} ranked, errors=${errors.join(",") || "none"}`);
