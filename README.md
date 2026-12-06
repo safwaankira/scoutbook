@@ -54,7 +54,7 @@ The model reads; code decides.
 | Treasury | Proposes HOLD or an HBAR→USDC amount, citing the code-computed facts | Buys a price from Vouch first and holds if it disagrees with SaucerSwap by more than 3%; max 5 HBAR and 25% of balance per swap, 2 swaps a day, slippage ≤1%, only toward a 3-day USDC runway; every proposal, approved or rejected, is logged with the real balances ([src/policy/books.ts](src/policy/books.ts), [src/treasury/index.ts](src/treasury/index.ts), [src/loop.ts](src/loop.ts)) |
 | Shutdown | None | Below $0.50 total or at the 20 HBAR lifetime cap, all spending stops; selling continues |
 
-Every rule has a test in [test/](test/) (72 tests, `npm test`).
+Every rule has a test in [test/](test/) (75 tests, `npm test`).
 
 ## Economic model
 
@@ -64,6 +64,10 @@ Every rule has a test in [test/](test/) (72 tests, `npm test`).
 - **One set of books:** every process pulls the HCS topic into its local database before deciding ([src/ledger/sync.ts](src/ledger/sync.ts)), so daily caps and swap counts include everything the agent did, wherever it ran. Health checks are remembered across restarts, so a redeploy no longer repeats them on the ledger.
 - **Off-chain cost (not on HashScan):** the free tier and the treasury model call the DeepSeek API directly, paid by card. Listed here so the books are honest.
 - **Treasury:** a USDC runway equal to 3 days of costs, topped up on SaucerSwap V1 when short.
+
+## Testnet copy for testnet-only buyers
+
+Some buyer agents only run on Hedera testnet, so the same machine also serves a testnet copy at [/testnet](https://scoutbook-agent.fly.dev/testnet/llms.txt), with its own account ([0.0.11747187](https://hashscan.io/testnet/account/0.0.11747187)), ledger topic ([0.0.11747219](https://hashscan.io/testnet/topic/0.0.11747219)) and database. It sells the same feed and verdicts over x402 on `hedera:testnet` and never buys inputs or swaps ([src/testnet.ts](src/testnet.ts)). Testnet sales are never counted as revenue.
 
 ## Why a blockchain
 
