@@ -1,5 +1,6 @@
 // HTTP surface: free dashboard + state, paid feed and verdict over x402 on Hedera.
 import { Hono } from "hono";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import type { PaymentOption } from "@x402/core/http";
@@ -14,6 +15,8 @@ import { readPage, verdict, type PaidChat } from "./scanner/verdict.js";
 import type { Ranked } from "./scanner/rank.js";
 import { dashboardHtml } from "./web/dashboard.js";
 import { ensProfile } from "./ens.js";
+
+const FREE_PER_IP = 3;
 
 export interface AppDeps {
   c: Config;
@@ -72,7 +75,7 @@ export function buildApp(d: AppDeps) {
         description: kind === "feed" ? FEED_DESCRIPTION : VERDICT_DESCRIPTION,
         prices: await books().then(prices).catch(() => null),
         pay: "x402 v2, exact scheme on " + net + ", HBAR or USDC, settled by " + facilitatorUrl(c),
-        freeTrial: kind === "verdict" ? { method: "POST", url: `${c.PUBLIC_URL}/api/try-verdict`, limit: "10 per hour, shared" } : { method: "GET", url: `${c.PUBLIC_URL}/api/state`, field: "preview" },
+        freeTrial: kind === "verdict" ? { method: "POST", url: `${c.PUBLIC_URL}/api/try-verdict`, limit: "3 per hour per IP, 10 per hour shared" } : { method: "GET", url: `${c.PUBLIC_URL}/api/state`, field: "preview" },
         example: kind === "feed" ? FEED_EXAMPLE : VERDICT_EXAMPLE,
         agentCard: `${c.PUBLIC_URL}/.well-known/agent-card.json`,
       },
@@ -149,9 +152,26 @@ export function buildApp(d: AppDeps) {
 
   // Free tier for humans and judges: a few verdicts an hour, no wallet needed.
   let freeWindow = { start: Date.now(), used: 0 };
+  const perIp = new Map<string, { start: number; used: number }>();
+  const retryAfter = (start: number) => String(Math.max(1, Math.ceil((start + 3_600_000 - Date.now()) / 1000)));
   app.post("/api/try-verdict", async (ctx) => {
-    if (Date.now() - freeWindow.start > 3_600_000) freeWindow = { start: Date.now(), used: 0 };
-    if (freeWindow.used >= 10) return ctx.json({ error: "free verdicts used up this hour; agents can pay per call at POST /api/verdict" }, 429);
+    const now = Date.now();
+    // Fly sets fly-client-ip itself; x-forwarded-for is client-controlled, so it is never read.
+    let sock: string | undefined;
+    try { sock = getConnInfo(ctx).remote.address; } catch { /* no socket (tests) */ }
+    const ip = ctx.req.header("fly-client-ip")?.trim() || sock || "unknown";
+    for (const [k, w] of perIp) if (now - w.start > 3_600_000) perIp.delete(k);
+    const mine = perIp.get(ip) ?? { start: now, used: 0 };
+    if (mine.used >= FREE_PER_IP) {
+      ctx.header("Retry-After", retryAfter(mine.start));
+      return ctx.json({ error: `you have used your ${FREE_PER_IP} free verdicts this hour; try again later or pay per call at POST /api/verdict` }, 429);
+    }
+    if (now - freeWindow.start > 3_600_000) freeWindow = { start: now, used: 0 };
+    if (freeWindow.used >= 10) {
+      ctx.header("Retry-After", retryAfter(freeWindow.start));
+      return ctx.json({ error: "free verdicts used up this hour; agents can pay per call at POST /api/verdict" }, 429);
+    }
+    mine.used++; perIp.set(ip, mine);
     freeWindow.used++;
     const body = (await ctx.req.json().catch(() => ({}))) as { url?: string; text?: string };
     let text = String(body.text ?? "").slice(0, 12_000);
@@ -197,7 +217,7 @@ Pay per call with x402 v2 (exact scheme, ${caip2(c)}, HBAR or USDC). No API key,
 
 - GET ${c.PUBLIC_URL}/api/feed (${price(p?.feedHbar, p?.feedUsdc)}): ${FEED_DESCRIPTION}
 - POST ${c.PUBLIC_URL}/api/verdict {"url": "https://..."} (${price(p?.verdictHbar, p?.verdictUsdc)}): ${VERDICT_DESCRIPTION}
-- POST ${c.PUBLIC_URL}/api/try-verdict {"url": "https://..."}: free trial of the verdict, 10 an hour shared
+- POST ${c.PUBLIC_URL}/api/try-verdict {"url": "https://..."}: free trial of the verdict, 3 an hour per IP (10 an hour shared)
 - GET ${c.PUBLIC_URL}/api/state: free books, prices, ledger, health and a 5-item feed preview
 - Agent card: ${c.PUBLIC_URL}/.well-known/agent-card.json
 - ENS: ${c.ENS_NAME} (ENSv2, Sepolia) with feed., verdict. and treasury. subnames; ENSIP-26 agent-endpoint[web] records point here. Live lookup: GET ${c.PUBLIC_URL}/api/ens

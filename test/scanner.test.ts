@@ -110,3 +110,29 @@ describe("feed sources", () => {
     expect(worthListing([gh({ prizeUsd: 20 }), gh({ title: "test bounty solana" }), gh({ title: "[Bounty] css fix" })])).toEqual([]);
   });
 });
+
+describe("readPage guard", async () => {
+  const { readPage } = await import("../src/scanner/verdict.js");
+  const { isBlockedIp } = await import("../src/scanner/safe-fetch.js");
+  const never = (async () => { throw new Error("should not fetch"); }) as unknown as typeof fetch;
+  it("blocks bad schemes, private names and addresses", async () => {
+    for (const u of ["file:///etc/passwd", "ftp://example.com/x", "http://localhost:8080/", "http://169.254.169.254/latest/meta-data", "http://127.0.0.1/", "http://[::1]/", "http://[fdaa:0:1::3]/", "http://[::ffff:169.254.169.254]/", "http://10.0.0.5/"])
+      await expect(readPage(u, never)).rejects.toThrow();
+  });
+  it("blocks hosts that resolve to private addresses", async () => {
+    await expect(readPage("https://evil.example/", never, async () => ["93.184.216.34", "10.1.2.3"])).rejects.toThrow(/not allowed/);
+  });
+  it("checks redirect hops and caps size", async () => {
+    const redirect = (async () => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } })) as unknown as typeof fetch;
+    await expect(readPage("https://ok.example/", redirect, async () => ["93.184.216.34"])).rejects.toThrow();
+    const big = (async () => new Response("x".repeat(3 * 1024 * 1024))) as unknown as typeof fetch;
+    await expect(readPage("https://ok.example/", big, async () => ["93.184.216.34"])).rejects.toThrow();
+    const ok = (async () => new Response("<p>hello contest</p>")) as unknown as typeof fetch;
+    expect(await readPage("https://ok.example/", ok, async () => ["93.184.216.34"])).toBe("hello contest");
+  });
+  it("classifies ips", () => {
+    expect(isBlockedIp("8.8.8.8")).toBe(false);
+    expect(isBlockedIp("fdaa::1")).toBe(true);
+    expect(isBlockedIp("2606:4700::1111")).toBe(false);
+  });
+});

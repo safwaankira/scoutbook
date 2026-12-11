@@ -1,4 +1,5 @@
 // Enter-or-skip on one contest. The model reads the page and quotes evidence; code makes the call.
+import { assertPublicUrl, safeGetText, type Resolver } from "./safe-fetch.js";
 
 export type Check = { rule: Rule; pass: boolean | null; evidence: string };
 export type Rule = "open" | "real_prize" | "eligible" | "fair_judging" | "not_crowded" | "worth_hours";
@@ -43,13 +44,15 @@ export function decide(raw: unknown, text: string): Omit<Verdict, "model"> {
 const strip = (html: string) =>
   html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 12_000);
 
-/** Reads a contest page as text. Sites that block datacenter IPs are read through the r.jina.ai reader instead. */
-export async function readPage(url: string, f: typeof fetch = fetch): Promise<string> {
-  const direct = await f(url, { headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", accept: "text/html,*/*" }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
-  if (direct?.ok) return strip(await direct.text());
-  const viaReader = await f(`https://r.jina.ai/${url}`, { headers: { accept: "text/plain" }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
-  if (viaReader?.ok) return (await viaReader.text()).replace(/\s+/g, " ").trim().slice(0, 12_000);
-  throw new Error(`that page returned ${direct?.status ?? "no answer"}; paste the rules text instead`);
+/** Reads a contest page as text. Sites that block datacenter IPs are read through the r.jina.ai reader instead.
+ *  The URL comes from callers, so it only reaches public http(s) hosts, with a timeout and a 2 MB cap (see safe-fetch.ts). */
+export async function readPage(url: string, f: typeof fetch = fetch, resolve?: Resolver): Promise<string> {
+  await assertPublicUrl(url, resolve); // bad targets fail loudly instead of falling through to "paste the rules"
+  const direct = await safeGetText(url, { headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", accept: "text/html,*/*" }, f, resolve }).catch(() => null);
+  if (direct?.ok) return strip(direct.text);
+  const viaReader = await safeGetText(`https://r.jina.ai/${url}`, { headers: { accept: "text/plain" }, timeoutMs: 30_000, f, resolve }).catch(() => null);
+  if (viaReader?.ok) return viaReader.text.replace(/\s+/g, " ").trim().slice(0, 12_000);
+  throw new Error(`that page returned ${direct?.status || "no answer"}; paste the rules text instead`);
 }
 
 export async function verdict(text: string, opts: { apiKey?: string; model: string; f?: typeof fetch; paidChat?: PaidChat }): Promise<Verdict> {

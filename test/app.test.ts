@@ -64,3 +64,25 @@ describe("dashboard", () => {
     expect(() => new Function(js)).not.toThrow();
   });
 });
+
+describe("free verdict limits", () => {
+  const mk = () => buildApp({ c, db: openDb(":memory:"), books, payments: false, feed: () => ({ items: [], at: null, errors: [] }), health: () => ({}), lastTreasury: () => null });
+  const hit = (app: ReturnType<typeof mk>, headers: Record<string, string> = {}) =>
+    app.request("/api/try-verdict", { method: "POST", body: "{}", headers: { "content-type": "application/json", ...headers } });
+
+  it("limits each fly-client-ip to 3 an hour, with Retry-After, and ignores x-forwarded-for", async () => {
+    const app = mk();
+    for (let i = 0; i < 3; i++) expect((await hit(app, { "fly-client-ip": "1.1.1.1", "x-forwarded-for": `9.9.9.${i}` })).status).toBe(400);
+    const r = await hit(app, { "fly-client-ip": "1.1.1.1", "x-forwarded-for": "8.8.8.8" });
+    expect(r.status).toBe(429);
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await hit(app, { "fly-client-ip": "2.2.2.2" })).status).toBe(400); // other IPs unaffected
+  });
+  it("keeps the global cap of 10 an hour", async () => {
+    const app = mk();
+    for (let i = 0; i < 10; i++) expect((await hit(app, { "fly-client-ip": `3.3.3.${i}` })).status).toBe(400);
+    const r = await hit(app, { "fly-client-ip": "3.3.3.99" });
+    expect(r.status).toBe(429);
+    expect(r.headers.get("retry-after")).toBeTruthy();
+  });
+});

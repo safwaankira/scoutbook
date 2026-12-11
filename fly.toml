@@ -1,4 +1,4 @@
-# One small always-on machine (~$2/month) plus a 1 GB volume for the SQLite ledger copy.
+# One small machine that stops when idle (~$2/month) plus a 1 GB volume for the SQLite ledger copy.
 app = "scoutbook-agent"
 primary_region = "sin"
 
@@ -15,9 +15,9 @@ primary_region = "sin"
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "off"
+  auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 1
+  min_machines_running = 0
 
 [[vm]]
   size = "shared-cpu-1x"
